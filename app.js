@@ -1,7 +1,7 @@
 // e-biz INTERCAP · Fichas Técnicas de Motos AR (v2 — JSON unificado + Importar/Exportar Excel)
 (function () {
   const CFG = window.APP_CONFIG || { MOSTRAR_SKUS_ERP: false, ANIO_MIN: 1970, ANIO_MAX: 2027 };
-  const STORAGE_KEY = "intercap_motos_json_v2";
+  const STORAGE_KEY = "intercap_motos_json_v2_1";
   const PAGE_SIZE = 60;
 
   let allMotos = [];
@@ -113,6 +113,13 @@
     }
   }
 
+  function normText(str) {
+    return String(str ?? "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  }
+
   function normalizeMoto(m) {
     const anios = m.anios || { desde: m.desde ?? null, hasta: m.hasta ?? null, cortes: [] };
     const desde = anios.desde ? parseInt(anios.desde, 10) : null;
@@ -144,11 +151,15 @@
       notas: String(m.notas || "").trim()
     };
     out._aniosERP = formatYearsERP(desde, hasta);
-    // Índice de búsqueda (sin SKUs ERP)
-    out._search = [
-      out.id, out.marca, out.modelo, out.version, out.cc, out.segmento, out._aniosERP, out.notas,
-      Object.values(out.specs).map(s => Object.values(s).join(" ")).join(" ")
-    ].join(" ").toLowerCase();
+    const idShort = out.id.replace(/^0+/, "");
+    const ccTag = out.cc ? `${out.cc} ${out.cc}cc ${out.modelo}${out.cc}` : "";
+    const cortesAnios = out.anios.cortes.map(c => formatYearsERP(c.desde, c.hasta)).join(" ");
+    // Índice de búsqueda normalizado sin tildes y sin SKUs ERP
+    out._search = normText([
+      out.id, idShort, out.marca, out.modelo, `${out.marca}${out.modelo}`,
+      out.version, ccTag, out.segmento, out._aniosERP, cortesAnios, out.notas,
+      Object.values(out.specs).map(s => Object.values(s || {}).join(" ")).join(" ")
+    ].join(" "));
     return out;
   }
 
@@ -218,9 +229,11 @@
   }
 
   function applyFilters() {
-    const q = state.query.trim().toLowerCase();
+    const q = normText(state.query.trim());
     const anio = parseInt(state.anio, 10);
     el.btnClearSearch.hidden = !q;
+
+    const tokens = q ? q.split(/[\s,]+/).filter(Boolean) : [];
 
     filteredMotos = allMotos.filter(m => {
       if (state.marca && m.marca !== state.marca) return false;
@@ -230,13 +243,26 @@
       if (state.estado === "seleccion" && !selectedForExport.has(m.id)) return false;
       if ((state.estado === "vigente" || state.estado === "lanzamiento" || state.estado === "discontinuada") && m.estado !== state.estado) return false;
       if (anio && (!m.anios.desde || !m.anios.hasta || anio < m.anios.desde || anio > m.anios.hasta)) return false;
-      if (q) {
-        for (const t of q.split(/\s+/)) if (!m._search.includes(t)) return false;
+      if (tokens.length) {
+        for (const t of tokens) {
+          // Si el token es un año de 4 dígitos, comprobar también por rango desde..hasta
+          if (/^(19|20)\d{2}$/.test(t)) {
+            const y = parseInt(t, 10);
+            const inRange = m.anios.desde && m.anios.hasta && y >= m.anios.desde && y <= m.anios.hasta;
+            if (!inRange && !m._search.includes(t)) return false;
+          } else if (!m._search.includes(t)) {
+            return false;
+          }
+        }
       }
       return true;
     });
 
     state.page = 1;
+    // Si la moto abierta ya no está en los resultados filtrados, abrir automáticamente la primera coincidencia
+    if (filteredMotos.length > 0 && !filteredMotos.some(m => m.id === state.activeId)) {
+      renderDetail(filteredMotos[0].id, state.activeTab);
+    }
     renderList();
   }
 
@@ -255,7 +281,26 @@
     el.chkSelectVisible.checked = slice.length > 0 && slice.every(m => selectedForExport.has(m.id));
 
     if (!slice.length) {
-      el.motoList.innerHTML = `<div class="muted small" style="padding:20px;text-align:center;">Sin resultados.</div>`;
+      const yearMatch = state.query.match(/\b(19|20)\d{2}\b/);
+      if (yearMatch) {
+        const withoutYear = state.query.replace(/\b(19|20)\d{2}\b/g, "").replace(/\s+/g, " ").trim();
+        el.motoList.innerHTML = `
+          <div class="muted small" style="padding:18px 12px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;">
+            <span>Sin coincidencias exactas para <strong>${esc(yearMatch[0])}</strong>.</span>
+            ${withoutYear ? `<button class="btn btn-ghost btn-sm" id="btnRetryWithoutYear">Buscar "${esc(withoutYear)}" sin año</button>` : ""}
+          </div>
+        `;
+        const retryBtn = document.getElementById("btnRetryWithoutYear");
+        if (retryBtn) {
+          retryBtn.addEventListener("click", () => {
+            state.query = withoutYear;
+            el.searchInput.value = withoutYear;
+            applyFilters();
+          });
+        }
+      } else {
+        el.motoList.innerHTML = `<div class="muted small" style="padding:20px;text-align:center;">Sin resultados.</div>`;
+      }
       return;
     }
 
@@ -771,6 +816,17 @@
     el.logoReset.addEventListener("click", resetFilters);
     el.btnResetFiltros.addEventListener("click", resetFilters);
     el.searchInput.addEventListener("input", () => { state.query = el.searchInput.value; applyFilters(); });
+    el.searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        state.query = el.searchInput.value;
+        applyFilters();
+        if (filteredMotos.length > 0) {
+          renderDetail(filteredMotos[0].id, state.activeTab);
+          renderList();
+        }
+      }
+    });
     el.btnClearSearch.addEventListener("click", () => { state.query = ""; el.searchInput.value = ""; applyFilters(); });
     el.filterMarca.addEventListener("change", () => { state.marca = el.filterMarca.value; applyFilters(); });
     el.filterEstado.addEventListener("change", () => { state.estado = el.filterEstado.value; applyFilters(); });
