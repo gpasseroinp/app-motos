@@ -1,27 +1,23 @@
-# e-biz INTERCAP · Catálogo Técnico de Motos y Repuestos (Argentina)
+# e-biz INTERCAP · Fichas Técnicas de Motos AR (v2)
 
-Aplicación web local y autocontenida en la carpeta independiente `app-motos/` (no requiere instalar Node, Python ni servidores).
+Aplicación web local y autocontenida en `app-motos/` (se abre con doble clic en `index.html`, sin instalar Node ni Python).
 
-## Cómo abrirla
-Hacé doble clic en **`app-motos\index.html`** para abrirla en Chrome, Edge o Firefox.
+## Novedades v2
+- **Sin SKUs ERP (temporal):** controlados por `MOSTRAR_SKUS_ERP: false` en `config.js` hasta conectar con el ERP. Se conservan las medidas técnicas y los años corregidos.
+- **Interfaz compacta por pestañas:** cabecera con ID, estado y años en formato ERP (`-`) copiables en 1 clic, más 7 pestañas de un solo bloque (`Resumen` con 5 datos clave, `Rodado`, `Motor`, `Frenos`, `Transmisión`, `Ópticas`, `Eléctricos`) y bloque plegable `Ver detalle` (notas, cortes por pieza y equivalentes).
+- **Fuente única JSON (`data/motos.json`):** los 3.789 modelos unificados con esquema validado (`data/schema.json`) y bundle local generado automáticamente (`data/motos.bundle.js`).
+- **Importar y Exportar Excel (`.xlsx`) y JSON desde el navegador (SheetJS local en `vendor/xlsx.full.min.js`):**
+  - **Exportar:** Excel de fichas (`.xlsx`, todo en formato Texto `@` preservando ceros iniciales), Excel de años para ERP (`.xlsx`, listo para `TITULOS2.xlsx`) o respaldo `motos.json`.
+  - **Importar:** acepta `.xlsx` o `.json`, valida IDs de 5 dígitos, duplicados, rango de años (`1970–2027`) y guiones sueltos antes de aplicar.
 
-## Qué incluye
-- **Diseño moderno inspirado en `e-biz INTERCAP`:**
-  - Paleta corporativa oficial: **Índigo `#2E267A`**, **Verde Lima `#A2C617`**, **Celeste `#5B9BD5`** y fondo claro limpio `#F4F6F9`.
-  - Tipografía moderna: **`Plus Jakarta Sans`**, **`Inter`** y **`JetBrains Mono`** (para códigos SKU, `ID Moto` y años ERP).
-  - Sidebar de **`FILTROS APLICADOS`** con tags removibles, pestañas **Segmentos / Marcas**, filtros adicionales, **Vista Grilla / Vista Tabla**, paginador `« ‹ › »` (`24 / 48 / 96`) y modal amplio de **Ficha Técnica Individual**.
-- **Catálogo completo + Repuestos ERP reales (`data/catalogo_motos.js` + `data/repuestos_erp.js`):**
-  - **3.785 modelos** extraídos de `MODELOS Y AÑOS DE MOTOS.xlsx`.
-  - **668 motos con SKUs ERP reales** vinculados directamente desde:
-    - `004 - PARTES RUEDA.xlsx` (2.470 aplicaciones en 594 motos: Pastillas de freno con largo×ancho×espesor en mm y equivalencias **ORA, Litton, Fras-le, Bosch, HYD, EBC**; Zapatas, Llantas, Aros, Portacoronas, Mazas, Seguros y Estiracadenas).
-    - `TITULOS2.xlsx`, `TITULOS4.xlsx`, `cubiertas 24-12/TITULOS4.xlsx` y `titulos carga de marcas.xlsx` (Cubiertas Kenda y Eurogrip + años ERP).
-    - `llantas/llantas_codigos.xlsx` (Llantas REINF) y los **33 Faros GIGA** (`006080001`–`006080018` / `005080001`–`005080015`).
-- **Fichas técnicas individuales con códigos de catálogos argentinos (`data/fichas_tecnicas.js` + `data/fichas_especificas.js`):**
-  - Medidas exactas de rodado/llantas, diámetro×carrera y perno de cilindro, frenos, relaciones de transmisión (**Riffel**), encendido/regulador/estator (**Pietcard**), bujías (**NGK / Iridium**), baterías (**Yuasa**) y filtros de aceite (**Hiflofiltro `HFxxx`**).
-  - Años vigentes en formato exacto ERP separados por `-` (`2003-2004-...-2026`) con copia en 1 clic y cortes por pieza.
-
-## Cómo re-sincronizar si actualizás los Excel del ERP
-Ejecutá en PowerShell desde la raíz del proyecto:
+## Comandos desde PowerShell (sin navegador)
 ```powershell
-powershell -ExecutionPolicy Bypass -File ".\app-motos\scripts\sync_excel.ps1"
+# Regenerar motos.bundle.js después de editar data/motos.json
+powershell -ExecutionPolicy Bypass -File ".\app-motos\scripts\sync_excel.ps1" -RebuildBundle
+
+# Importar un motos.json descargado de la app y regenerar bundle
+powershell -ExecutionPolicy Bypass -File ".\app-motos\scripts\sync_excel.ps1" -Importar "C:\ruta\motos.json"
+
+# Exportar a CSV desde consola
+powershell -ExecutionPolicy Bypass -File ".\app-motos\scripts\sync_excel.ps1" -Exportar ".\motos_export.csv"
 ```

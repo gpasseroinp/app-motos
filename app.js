@@ -1,36 +1,37 @@
-// e-biz INTERCAP · Workbench Técnico de Motos y Repuestos AR
+// e-biz INTERCAP · Fichas Técnicas de Motos AR (v2 — JSON unificado + Importar/Exportar Excel)
 (function () {
-  const STORAGE_KEY = "intercap_app_motos_custom_v1";
+  const CFG = window.APP_CONFIG || { MOSTRAR_SKUS_ERP: false, ANIO_MIN: 1970, ANIO_MAX: 2027 };
+  const STORAGE_KEY = "intercap_motos_json_v2";
   const PAGE_SIZE = 60;
 
   let allMotos = [];
   let filteredMotos = [];
+  let validExcelIds = new Set();
   let selectedForExport = new Set();
-  let customStore = { overrides: {}, extras: [] };
+  let pendingImport = null;
 
   const state = {
     query: "",
-    preset: "all",
     marca: "",
+    estado: "",
     segmento: "",
     anio: "",
     motor: "",
     page: 1,
     activeId: null,
-    activeTab: "general",
-    skuFilter: ""
+    activeTab: "resumen"
   };
 
   const el = {
-    kpiTotal: document.getElementById("kpiTotal"),
-    kpiConSku: document.getElementById("kpiConSku"),
-    kpiAuditadas: document.getElementById("kpiAuditadas"),
-    kpiSeleccion: document.getElementById("kpiSeleccion"),
     logoReset: document.getElementById("logoReset"),
     searchInput: document.getElementById("searchInput"),
     btnClearSearch: document.getElementById("btnClearSearch"),
-    quickPills: document.getElementById("quickPills"),
+    btnNuevaMoto: document.getElementById("btnNuevaMoto"),
+    btnImportar: document.getElementById("btnImportar"),
+    btnExportar: document.getElementById("btnExportar"),
+    kpiSeleccion: document.getElementById("kpiSeleccion"),
     filterMarca: document.getElementById("filterMarca"),
+    filterEstado: document.getElementById("filterEstado"),
     filterSegmento: document.getElementById("filterSegmento"),
     filterAnio: document.getElementById("filterAnio"),
     filterMotor: document.getElementById("filterMotor"),
@@ -43,23 +44,29 @@
     btnNextPage: document.getElementById("btnNextPage"),
     pageInfo: document.getElementById("pageInfo"),
     detailWorkspace: document.getElementById("detailWorkspace"),
-    // Modals
-    btnNuevaMoto: document.getElementById("btnNuevaMoto"),
-    btnExportarERP: document.getElementById("btnExportarERP"),
-    btnBackupJson: document.getElementById("btnBackupJson"),
+    // Export modal
+    exportBackdrop: document.getElementById("exportBackdrop"),
+    btnCloseExport: document.getElementById("btnCloseExport"),
+    exportScopeText: document.getElementById("exportScopeText"),
+    btnExpXlsxFichas: document.getElementById("btnExpXlsxFichas"),
+    btnExpXlsxERP: document.getElementById("btnExpXlsxERP"),
+    btnExpJson: document.getElementById("btnExpJson"),
+    // Import modal
+    importBackdrop: document.getElementById("importBackdrop"),
+    btnCloseImport: document.getElementById("btnCloseImport"),
+    inputImportFile: document.getElementById("inputImportFile"),
+    importPreview: document.getElementById("importPreview"),
+    importActions: document.getElementById("importActions"),
+    btnCancelImport: document.getElementById("btnCancelImport"),
+    btnConfirmImport: document.getElementById("btnConfirmImport"),
+    btnResetLocal: document.getElementById("btnResetLocal"),
+    // Edit modal
     editBackdrop: document.getElementById("editBackdrop"),
     editModalTitle: document.getElementById("editModalTitle"),
     btnCloseEdit: document.getElementById("btnCloseEdit"),
     btnCancelEdit: document.getElementById("btnCancelEdit"),
     motoForm: document.getElementById("motoForm"),
-    formPlataforma: document.getElementById("formPlataforma"),
     formYearsPreview: document.getElementById("formYearsPreview"),
-    backupBackdrop: document.getElementById("backupBackdrop"),
-    btnCloseBackup: document.getElementById("btnCloseBackup"),
-    btnDownloadJson: document.getElementById("btnDownloadJson"),
-    btnTriggerImportJson: document.getElementById("btnTriggerImportJson"),
-    inputImportJson: document.getElementById("inputImportJson"),
-    btnResetLocal: document.getElementById("btnResetLocal"),
     toast: document.getElementById("toast")
   };
 
@@ -88,7 +95,7 @@
     el.toast.textContent = msg;
     el.toast.hidden = false;
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => { el.toast.hidden = true; }, 2400);
+    showToast._t = setTimeout(() => { el.toast.hidden = true; }, 2500);
   }
 
   function copyText(text, label) {
@@ -106,143 +113,91 @@
     }
   }
 
-  function loadCustomStore() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        customStore = { overrides: parsed.overrides || {}, extras: Array.isArray(parsed.extras) ? parsed.extras : [] };
-      }
-    } catch (e) { console.warn(e); }
-  }
-
-  function saveCustomStore() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(customStore));
-  }
-
-  function mergeSpecs(base, ov1, ov2) {
-    const secs = ["rodado", "motor", "frenos", "transmision", "electricos", "opticas", "filtros_cables"];
-    const out = {};
-    for (const s of secs) out[s] = Object.assign({}, base?.[s] || {}, ov1?.[s] || {}, ov2?.[s] || {});
+  function normalizeMoto(m) {
+    const anios = m.anios || { desde: m.desde ?? null, hasta: m.hasta ?? null, cortes: [] };
+    const desde = anios.desde ? parseInt(anios.desde, 10) : null;
+    const hasta = anios.hasta ? parseInt(anios.hasta, 10) : null;
+    const specs = m.specs || {};
+    const out = {
+      id: String(m.id || "").trim().toUpperCase(),
+      marca: String(m.marca || "").trim().toUpperCase(),
+      modelo: String(m.modelo || "").trim().toUpperCase(),
+      version: String(m.version || "-").trim() || "-",
+      cc: parseInt(m.cc, 10) || 0,
+      motor: String(m.motor || "4T").trim().toUpperCase(),
+      segmento: String(m.segmento || "Sin clasificar").trim(),
+      anios: { desde, hasta, cortes: Array.isArray(anios.cortes) ? anios.cortes : [] },
+      estado: String(m.estado || "").trim(),
+      nivel: m.nivel === "auditada" ? "auditada" : "referencia",
+      certeza: String(m.certeza || "").trim(),
+      fuente: String(m.fuente || "").trim(),
+      equivalentes: Array.isArray(m.equivalentes) ? m.equivalentes : [],
+      specs: {
+        rodado: specs.rodado || {},
+        motor: specs.motor || {},
+        frenos: specs.frenos || {},
+        transmision: specs.transmision || {},
+        opticas: specs.opticas || {},
+        electricos: specs.electricos || {},
+        filtros: specs.filtros || {}
+      },
+      notas: String(m.notas || "").trim()
+    };
+    out._aniosERP = formatYearsERP(desde, hasta);
+    // Índice de búsqueda (sin SKUs ERP)
+    out._search = [
+      out.id, out.marca, out.modelo, out.version, out.cc, out.segmento, out._aniosERP, out.notas,
+      Object.values(out.specs).map(s => Object.values(s).join(" ")).join(" ")
+    ].join(" ").toLowerCase();
     return out;
   }
 
-  function buildCatalog() {
-    const excelMotos = Array.isArray(window.CATALOGO_MOTOS_EXCEL) ? window.CATALOGO_MOTOS_EXCEL : [];
-    const fichasPorId = window.FICHAS_POR_ID || {};
-    const plataformas = window.PLATAFORMAS_BASE || {};
-    const veniderasDefault = Array.isArray(window.MOTOS_VENIDERAS_DEFAULT) ? window.MOTOS_VENIDERAS_DEFAULT : [];
-    const repuestosErp = window.REPUESTOS_ERP_POR_MOTO || {};
-    const farosGiga = window.FAROS_GIGA_POR_ID || {};
-    const corrAnios = window.CORRECCIONES_ANIOS_POR_ID || {};
+  function stripInternal(m) {
+    const { _aniosERP, _search, ...clean } = m;
+    return clean;
+  }
 
-    const byId = new Map();
-    for (const m of excelMotos) byId.set(m.id, { ...m, origen: "excel" });
-    for (const m of veniderasDefault) if (!byId.has(m.id)) byId.set(m.id, { ...m, origen: "venidera" });
-    for (const m of customStore.extras) byId.set(m.id, { ...m, origen: "usuario" });
+  function loadData() {
+    const baseData = (window.MOTOS_DATA && Array.isArray(window.MOTOS_DATA.motos))
+      ? window.MOTOS_DATA.motos
+      : [];
+    validExcelIds = new Set(baseData.map(m => String(m.id)));
 
-    const list = [];
-    for (const raw of byId.values()) {
-      const baseFicha = fichasPorId[raw.id] || null;
-      const userOv = customStore.overrides[raw.id] || null;
-      const corr = corrAnios[raw.id] || null;
-      const specificRule = (!baseFicha && typeof window.buscarFichaEspecifica === "function")
-        ? window.buscarFichaEspecifica(raw)
-        : null;
-      const autoClass = (!baseFicha && !specificRule && typeof window.clasificarMoto === "function")
-        ? window.clasificarMoto(raw)
-        : null;
-
-      const platKey = (userOv && userOv.plataforma !== undefined)
-        ? userOv.plataforma
-        : ((baseFicha && baseFicha.plataforma) || raw.plataforma || (autoClass && autoClass.plataforma) || "");
-      const plat = platKey ? plataformas[platKey] : null;
-
-      const baseSpecs = specificRule ? specificRule.specs : plat;
-      const specs = mergeSpecs(baseSpecs, baseFicha?.overrides || autoClass?.overrides || {}, userOv?.overrides || {});
-
-      const rawParts = [
-        ...(Array.isArray(repuestosErp[raw.id]) ? repuestosErp[raw.id] : []),
-        ...(Array.isArray(farosGiga[raw.id]) ? farosGiga[raw.id] : [])
-      ];
-      const seenSkus = new Set();
-      const erpParts = rawParts.filter(p => {
-        const key = `${p.sku}|${p.rubro}`;
-        if (seenSkus.has(p.sku) || seenSkus.has(key)) return false;
-        seenSkus.add(p.sku);
-        return true;
-      });
-
-      if (raw.cubiertas_erp && !baseFicha && !userOv && !specificRule) {
-        specs.rodado.cubierta_del = `${raw.cubiertas_erp} (ERP Intercap)`;
+    let sourceList = baseData;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed.motos) && parsed.motos.length > 0) {
+          sourceList = parsed.motos;
+        }
       }
+    } catch (e) { console.warn(e); }
 
-      // Prioridad estricta de años: 1) Edición usuario -> 2) Corrección auditada por ID -> 3) Ficha por ID -> 4) Regla unívoca -> 5) Excel
-      const desde = (userOv && userOv.desde !== undefined)
-        ? userOv.desde
-        : (corr ? corr.desde : ((baseFicha && baseFicha.desde) || (specificRule && specificRule.desde) || raw.desde || null));
-      const hasta = (userOv && userOv.hasta !== undefined)
-        ? userOv.hasta
-        : (corr ? corr.hasta : ((baseFicha && baseFicha.hasta) || (specificRule && specificRule.hasta) || raw.hasta || null));
+    allMotos = sourceList.map(normalizeMoto);
+    sortMotos();
+  }
 
-      let estado = (userOv && userOv.estado) || (corr && corr.estado) || (baseFicha && baseFicha.estado) || (specificRule && specificRule.estado) || raw.estado || "";
-      if (!estado && hasta) {
-        if (desde >= 2024) estado = "lanzamiento";
-        else if (hasta >= 2024) estado = "vigente";
-        else estado = "discontinuada";
-      }
-
-      const isEspecifica = Boolean(baseFicha || specificRule || corr || userOv || raw.origen === "venidera");
-      const nivelFicha = isEspecifica ? "especifica" : (erpParts.length > 0 ? "erp" : "plataforma");
-
-      const baseNotas = (userOv && userOv.notas !== undefined) ? userOv.notas : (baseFicha?.notas || raw.notas || "");
-      const notas = (corr && corr.nota_anio && !baseNotas.includes(corr.nota_anio))
-        ? (baseNotas ? `${baseNotas} · ${corr.nota_anio}` : corr.nota_anio)
-        : baseNotas;
-
-      const moto = {
-        id: raw.id,
-        marca: (userOv?.marca || raw.marca || "").toUpperCase(),
-        modelo: (userOv?.modelo || raw.modelo || "").toUpperCase(),
-        version: (userOv?.version !== undefined ? userOv.version : (raw.version || "-")),
-        cc: userOv?.cc !== undefined ? userOv.cc : (raw.cc || 0),
-        motor: userOv?.motor || raw.motor || "4T",
-        desde,
-        hasta,
-        añosERP: formatYearsERP(desde, hasta),
-        estado,
-        certeza: userOv?.certeza || corr?.certeza || baseFicha?.certeza || specificRule?.certeza || (erpParts.length > 0 ? "C1-ERP" : "Ref."),
-        plataforma: platKey,
-        plataformaNombre: specificRule ? specificRule.nombre : (plat ? plat.nombre : ""),
-        segmento: specificRule ? specificRule.segmento : (plat ? plat.segmento : "Personalizada"),
-        cortes_pieza: baseFicha?.cortes_pieza || [],
-        equivalentes: baseFicha?.equivalentes || [],
-        erpParts,
-        notas,
-        nivelFicha,
-        isEspecifica,
-        specs
-      };
-
-      const partsSearch = erpParts.map(p => `${p.sku} ${p.rubro} ${p.marca} ${p.desc} ${p.medida} ${p.equivs}`).join(" ");
-      moto._search = [
-        moto.id, moto.marca, moto.modelo, moto.version, moto.cc,
-        moto.segmento, moto.añosERP, moto.notas, partsSearch,
-        Object.values(specs).map(s => Object.values(s).join(" ")).join(" ")
-      ].join(" ").toLowerCase();
-
-      list.push(moto);
-    }
-
-    list.sort((a, b) => {
-      const score = (x) => (x.isEspecifica ? 2 : 0) + (x.erpParts.length > 0 ? 1 : 0);
-      if (score(b) !== score(a)) return score(b) - score(a);
+  function sortMotos() {
+    allMotos.sort((a, b) => {
+      if (a.nivel !== b.nivel) return a.nivel === "auditada" ? -1 : 1;
       if (a.marca !== b.marca) return a.marca.localeCompare(b.marca);
       if (a.modelo !== b.modelo) return a.modelo.localeCompare(b.modelo);
       return a.id.localeCompare(b.id);
     });
+  }
 
-    allMotos = list;
+  function saveData() {
+    const payload = {
+      version: CFG.VERSION || "2.0.0",
+      actualizado: new Date().toISOString().slice(0, 10),
+      motos: allMotos.map(stripInternal)
+    };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      console.warn("No se pudo guardar en localStorage (límite de espacio), descargá motos.json:", e);
+    }
   }
 
   function populateSelects() {
@@ -253,18 +208,13 @@
     const segs = [...new Set(allMotos.map(m => m.segmento).filter(Boolean))].sort();
     el.filterSegmento.innerHTML = `<option value="">Segmento</option>` +
       segs.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
-
-    const plats = window.PLATAFORMAS_BASE || {};
-    el.formPlataforma.innerHTML = `<option value="">(Personalizada / Sin plantilla)</option>` +
-      Object.entries(plats).map(([k, p]) => `<option value="${k}">${esc(p.nombre)}</option>`).join("");
   }
 
-  function updateKPIs() {
-    el.kpiTotal.textContent = allMotos.length.toLocaleString("es-AR");
-    el.kpiConSku.textContent = allMotos.filter(m => m.erpParts.length > 0).length.toLocaleString("es-AR");
-    el.kpiAuditadas.textContent = allMotos.filter(m => m.isEspecifica).length.toLocaleString("es-AR");
-    el.kpiSeleccion.textContent = selectedForExport.size;
-    el.btnClearSelection.hidden = selectedForExport.size === 0;
+  function updateSelectionUI() {
+    const n = selectedForExport.size;
+    el.kpiSeleccion.textContent = n;
+    el.kpiSeleccion.hidden = n === 0;
+    el.btnClearSelection.hidden = n === 0;
   }
 
   function applyFilters() {
@@ -273,18 +223,15 @@
     el.btnClearSearch.hidden = !q;
 
     filteredMotos = allMotos.filter(m => {
-      if (state.preset === "skus" && m.erpParts.length === 0) return false;
-      if (state.preset === "auditadas" && !m.isEspecifica) return false;
-      if (state.preset === "vigentes" && m.estado !== "vigente") return false;
-      if (state.preset === "lanzamiento" && m.estado !== "lanzamiento") return false;
-      if (state.preset === "seleccion" && !selectedForExport.has(m.id)) return false;
       if (state.marca && m.marca !== state.marca) return false;
       if (state.segmento && m.segmento !== state.segmento) return false;
       if (state.motor && m.motor !== state.motor) return false;
-      if (anio && (!m.desde || !m.hasta || anio < m.desde || anio > m.hasta)) return false;
+      if (state.estado === "auditada" && m.nivel !== "auditada") return false;
+      if (state.estado === "seleccion" && !selectedForExport.has(m.id)) return false;
+      if ((state.estado === "vigente" || state.estado === "lanzamiento" || state.estado === "discontinuada") && m.estado !== state.estado) return false;
+      if (anio && (!m.anios.desde || !m.anios.hasta || anio < m.anios.desde || anio > m.anios.hasta)) return false;
       if (q) {
-        const tokens = q.split(/\s+/);
-        for (const t of tokens) if (!m._search.includes(t)) return false;
+        for (const t of q.split(/\s+/)) if (!m._search.includes(t)) return false;
       }
       return true;
     });
@@ -308,7 +255,7 @@
     el.chkSelectVisible.checked = slice.length > 0 && slice.every(m => selectedForExport.has(m.id));
 
     if (!slice.length) {
-      el.motoList.innerHTML = `<div class="muted small" style="padding:20px;text-align:center;">Sin resultados para estos filtros.</div>`;
+      el.motoList.innerHTML = `<div class="muted small" style="padding:20px;text-align:center;">Sin resultados.</div>`;
       return;
     }
 
@@ -317,17 +264,14 @@
       const ccStr = m.cc ? ` ${m.cc}` : "";
       const isAct = m.id === state.activeId;
       const isSel = selectedForExport.has(m.id);
-      const yrs = (m.desde && m.hasta) ? `${m.desde}–${m.hasta}` : "";
+      const yrs = (m.anios.desde && m.anios.hasta) ? `${m.anios.desde}–${m.anios.hasta}` : "";
       return `
         <div class="moto-row ${isAct ? "active" : ""}" data-id="${esc(m.id)}">
           <input type="checkbox" class="moto-row-chk" data-chk-id="${esc(m.id)}" ${isSel ? "checked" : ""} />
           <div class="moto-row-main">
-            <div class="moto-row-top">
-              <span class="moto-row-name">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</span>
-              ${m.erpParts.length > 0 ? `<span class="sku-dot">${m.erpParts.length} SKUs</span>` : ""}
-            </div>
+            <div class="moto-row-name">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</div>
             <div class="moto-row-sub">
-              <span><span class="id-tag">${esc(m.id)}</span> · ${esc(m.segmento)}</span>
+              <span class="id-tag">${esc(m.id)}</span>
               <span>${esc(yrs)}</span>
             </div>
           </div>
@@ -336,65 +280,15 @@
     }).join("");
   }
 
-  function renderSpecCard(title, icon, rows) {
+  function renderRows(rows) {
     const valid = rows.filter(([, v]) => v);
-    if (!valid.length) return "";
-    return `
-      <div class="spec-card">
-        <h3><span>${icon}</span> ${esc(title)}</h3>
-        ${valid.map(([l, v]) => `
-          <div class="spec-row">
-            <span class="spec-lbl">${esc(l)}</span>
-            <span class="spec-val">${esc(v)}</span>
-          </div>
-        `).join("")}
+    if (!valid.length) return `<div class="spec-row"><span class="muted">Sin datos cargados en esta sección.</span></div>`;
+    return valid.map(([l, v]) => `
+      <div class="spec-row">
+        <span class="spec-lbl">${esc(l)}</span>
+        <span class="spec-val">${esc(v)}</span>
       </div>
-    `;
-  }
-
-  function renderSkuTable(parts, filterText) {
-    if (!parts.length) {
-      return `<div class="alert alert-sky">Esta moto todavía no tiene SKUs vinculados en las planillas ERP cargadas (<code>004 - PARTES RUEDA</code>, <code>TITULOS</code> o <code>Faros GIGA</code>). Podés consultar todas sus medidas y códigos de catálogo en las tarjetas técnicas.</div>`;
-    }
-    const q = (filterText || "").trim().toLowerCase();
-    const list = q
-      ? parts.filter(p => `${p.sku} ${p.rubro} ${p.marca} ${p.desc} ${p.medida} ${p.equivs}`.toLowerCase().includes(q))
-      : parts;
-
-    return `
-      <div class="sku-panel">
-        <div class="sku-panel-head">
-          <h3>🔧 SKUs ERP Intercap vinculados (${list.length} de ${parts.length})</h3>
-          <input type="text" class="sku-filter-input" id="skuFilterInput" value="${esc(filterText || "")}" placeholder="Filtrar SKU, rubro, ORA, EBC..." />
-        </div>
-        <div class="sku-table-wrap">
-          <table class="sku-table">
-            <thead>
-              <tr>
-                <th>SKU ERP</th>
-                <th>Rubro</th>
-                <th>Marca</th>
-                <th>Descripción</th>
-                <th>Medida</th>
-                <th>Equivalencias (ORA / Litton / Fras-le / EBC)</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${list.map(p => `
-                <tr>
-                  <td><code style="cursor:pointer;" data-copy="${esc(p.sku)}" title="Clic para copiar SKU">${esc(p.sku)}</code></td>
-                  <td><span class="badge b-indigo-soft">${esc(p.rubro)}</span></td>
-                  <td><strong>${esc(p.marca || "—")}</strong></td>
-                  <td>${esc(p.desc)}</td>
-                  <td class="muted">${esc(p.medida || "—")}</td>
-                  <td class="muted">${esc(p.equivs || "—")}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
+    `).join("");
   }
 
   function renderDetail(id, tab) {
@@ -404,258 +298,420 @@
     if (tab) state.activeTab = tab;
 
     const ver = m.version && m.version !== "-" ? ` ${m.version}` : "";
-    const ccStr = m.cc ? ` · ${m.cc} cc` : "";
+    const ccStr = m.cc ? ` ${m.cc} cc` : "";
     const s = m.specs;
-    const yearsCount = (m.desde && m.hasta) ? (Math.abs(m.hasta - m.desde) + 1) : 0;
 
-    const estBadge = m.estado === "vigente"
-      ? `<span class="badge b-green">Vigente 0km</span>`
+    const estTag = m.estado === "vigente"
+      ? `<span class="tag t-green">Vigente</span>`
       : m.estado === "lanzamiento"
-        ? `<span class="badge b-purple">Lanzamiento 2024–2027</span>`
+        ? `<span class="tag t-purple">Lanzamiento</span>`
         : m.estado === "discontinuada"
-          ? `<span class="badge b-muted">Discontinuada</span>`
+          ? `<span class="tag t-muted">Discontinuada</span>`
           : "";
 
-    const cortesHtml = (m.cortes_pieza && m.cortes_pieza.length)
-      ? `<div class="cortes-grid">
-          ${m.cortes_pieza.map(c => {
-            const cStr = formatYearsERP(c.desde, c.hasta);
-            return `
-              <div class="corte-pill">
-                <div>
-                  <div class="corte-lbl">${esc(c.pieza)}</div>
-                  <div class="corte-yrs">${esc(cStr)}</div>
-                </div>
-                <button class="btn btn-ghost btn-sm" data-copy="${esc(cStr)}">Copiar</button>
-              </div>
-            `;
-          }).join("")}
-        </div>`
-      : "";
+    const refTag = m.nivel === "referencia" ? `<span class="tag t-ref">Referencia</span>` : "";
 
-    const cards = {
-      rodado: renderSpecCard("Rodado, Cubiertas y Llantas", "🛞", [
+    const tabData = {
+      resumen: [
+        ["Rodado delantero", s.rodado.cubierta_del],
+        ["Rodado trasero", s.rodado.cubierta_tras],
+        ["Cilindro", s.motor.cilindro_diametro || s.motor.cilindrada_real],
+        ["Freno delantero", s.frenos.delantero],
+        ["Transmisión", s.transmision.relacion || s.transmision.paso]
+      ],
+      rodado: [
         ["Cubierta delantera", s.rodado.cubierta_del],
         ["Cubierta trasera", s.rodado.cubierta_tras],
         ["Llanta delantera", s.rodado.llanta_del],
         ["Llanta trasera", s.rodado.llanta_tras],
         ["Montaje (TT / TL)", s.rodado.montaje]
-      ]),
-      motor: renderSpecCard("Motor y Cilindro", "⚙️", [
+      ],
+      motor: [
         ["Arquitectura", s.motor.arquitectura],
         ["Cilindrada real", s.motor.cilindrada_real],
         ["Diámetro × Carrera", s.motor.cilindro_diametro],
-        ["Perno pistón", s.motor.perno_piston],
-        ["Altura / Cilindro", s.motor.altura_cilindro],
+        ["Perno de pistón", s.motor.perno_piston],
         ["Refrigeración", s.motor.refrigeracion],
         ["Alimentación", s.motor.alimentacion]
-      ]),
-      frenos: renderSpecCard("Frenos", "🛑", [
+      ],
+      frenos: [
         ["Freno delantero", s.frenos.delantero],
         ["Freno trasero", s.frenos.trasero]
-      ]),
-      transmision: renderSpecCard("Transmisión y Embrague", "⛓️", [
+      ],
+      transmision: [
         ["Paso cadena / CVT", s.transmision.paso],
-        ["Relación (Riffel)", s.transmision.relacion],
+        ["Relación", s.transmision.relacion],
         ["Anclaje corona", s.transmision.anclaje_corona],
         ["Eje piñón", s.transmision.eje_pinon],
         ["Embrague", s.transmision.embrague]
-      ]),
-      opticas: renderSpecCard("Luces, Ópticas y Faros", "💡", [
+      ],
+      opticas: [
         ["Faro delantero", s.opticas.faro_del],
         ["Faro trasero", s.opticas.faro_tras],
-        ["Exclusiones críticas", s.opticas.exclusiones]
-      ]),
-      electricos: renderSpecCard("Eléctricos, Bujía, Batería y Filtros", "⚡", [
-        ["Encendido (Pietcard / ECU)", s.electricos.encendido],
+        ["Exclusiones", s.opticas.exclusiones]
+      ],
+      electricos: [
+        ["Encendido", s.electricos.encendido],
         ["Estator / Regulador", s.electricos.estator],
-        ["Batería (Yuasa)", s.electricos.bateria],
-        ["Bujía (NGK)", s.electricos.bujia],
-        ["Filtro de aire", s.filtros_cables.filtro_aire],
-        ["Filtro de aceite (HF)", s.filtros_cables.filtro_aceite],
-        ["Cables", s.filtros_cables.cables]
-      ])
+        ["Batería", s.electricos.bateria],
+        ["Bujía", s.electricos.bujia],
+        ["Filtro de aire", s.filtros.filtro_aire],
+        ["Filtro de aceite", s.filtros.filtro_aceite],
+        ["Cables", s.filtros.cables]
+      ]
     };
 
-    let tabBody = "";
-    if (state.activeTab === "general") {
-      tabBody = `
-        <div class="bento-grid">${Object.values(cards).join("")}</div>
-        ${m.erpParts.length > 0 ? renderSkuTable(m.erpParts, state.skuFilter) : ""}
-      `;
-    } else if (state.activeTab === "skus") {
-      tabBody = renderSkuTable(m.erpParts, state.skuFilter);
-    } else if (state.activeTab === "rodado_frenos") {
-      const rfParts = m.erpParts.filter(p => /PASTILLA|ZAPATA|LLANTA|ARO|CUBIERTA|MAZA|FRENO/i.test(p.rubro));
-      tabBody = `<div class="bento-grid">${cards.rodado}${cards.frenos}</div>${rfParts.length ? renderSkuTable(rfParts, "") : ""}`;
-    } else if (state.activeTab === "motor_transm") {
-      tabBody = `<div class="bento-grid">${cards.motor}${cards.transmision}</div>`;
-    } else if (state.activeTab === "opticas_elec") {
-      const opParts = m.erpParts.filter(p => /FARO|OPTICA/i.test(p.rubro));
-      tabBody = `<div class="bento-grid">${cards.opticas}${cards.electricos}</div>${opParts.length ? renderSkuTable(opParts, "") : ""}`;
-    }
+    const tabsMeta = [
+      ["resumen", "Resumen"],
+      ["rodado", "Rodado"],
+      ["motor", "Motor"],
+      ["frenos", "Frenos"],
+      ["transmision", "Transmisión"],
+      ["opticas", "Ópticas"],
+      ["electricos", "Eléctricos"]
+    ];
 
+    const cortes = m.anios.cortes || [];
     const equivs = (m.equivalentes || []).map(eid => allMotos.find(x => x.id === eid)).filter(Boolean);
-    const equivHtml = equivs.length
-      ? `<div class="equiv-card">
-          <h3>⇄ Equivalencias / Misma plataforma en Argentina (${equivs.length})</h3>
-          <div class="equiv-chips">
-            ${equivs.map(eq => `
-              <button class="equiv-chip" data-goto-id="${esc(eq.id)}">
-                <code>${esc(eq.id)}</code> ${esc(eq.marca)} ${esc(eq.modelo)} ${eq.version !== "-" ? esc(eq.version) : ""} ${eq.cc ? eq.cc + "cc" : ""}
-              </button>
-            `).join("")}
+    const hasExtra = Boolean(m.notas || cortes.length || equivs.length || m.fuente);
+
+    const extraHtml = hasExtra
+      ? `<details class="extra-details">
+          <summary>Ver detalle${cortes.length ? ` (${cortes.length} cortes por pieza)` : ""}</summary>
+          <div class="extra-details-body">
+            ${m.notas ? `<div><strong>Notas:</strong> ${esc(m.notas)}</div>` : ""}
+            ${cortes.length ? `
+              <div>
+                <strong>Cortes de año por pieza:</strong>
+                <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+                  ${cortes.map(c => {
+                    const cStr = formatYearsERP(c.desde, c.hasta);
+                    return `
+                      <div class="corte-row">
+                        <div>
+                          <div class="corte-name">${esc(c.pieza)}</div>
+                          <div class="corte-yrs">${esc(cStr)}</div>
+                        </div>
+                        <button class="btn btn-ghost btn-sm" data-copy="${esc(cStr)}">Copiar</button>
+                      </div>
+                    `;
+                  }).join("")}
+                </div>
+              </div>` : ""}
+            ${equivs.length ? `
+              <div>
+                <strong>Modelos equivalentes (${equivs.length}):</strong>
+                <div class="equiv-chips" style="margin-top:6px;">
+                  ${equivs.map(eq => `<button class="equiv-chip" data-goto-id="${esc(eq.id)}">${esc(eq.id)} · ${esc(eq.marca)} ${esc(eq.modelo)}</button>`).join("")}
+                </div>
+              </div>` : ""}
+            ${m.fuente ? `<div class="muted small">Fuente: ${esc(m.fuente)}</div>` : ""}
           </div>
-        </div>`
+        </details>`
       : "";
 
     el.detailWorkspace.innerHTML = `
-      <section class="hero-card">
-        <div class="hero-top">
+      <section class="ficha-header">
+        <div class="ficha-top">
           <div>
-            <div class="hero-badges">
-              <span class="badge b-indigo" style="cursor:pointer;" data-copy="${esc(m.id)}" title="Copiar ID Moto">ID ${esc(m.id)}</span>
-              <span class="badge b-lime">${esc(m.segmento)}</span>
-              ${estBadge}
-              <span class="badge b-amber">Certeza ${esc(m.certeza)}</span>
-              <span class="badge b-muted">${esc(m.motor)}</span>
+            <div class="ficha-meta-row">
+              <span class="tag t-indigo" style="cursor:pointer;" data-copy="${esc(m.id)}" title="Copiar ID">ID ${esc(m.id)}</span>
+              ${estTag}
+              ${refTag}
+              <span class="muted small">${esc(m.segmento)} · ${esc(m.motor)}</span>
             </div>
-            <h1 class="hero-title">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</h1>
+            <h1 class="ficha-title">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</h1>
           </div>
-          <div class="hero-actions">
-            <button class="btn btn-ghost btn-sm" id="btnEditCurrent">✏️ Editar ficha</button>
-            <button class="btn btn-indigo btn-sm" id="btnCopyRowERP">📋 Copiar ID + Años ERP</button>
-          </div>
+          <button class="btn btn-ghost btn-sm" id="btnEditCurrent">✏️ Editar</button>
         </div>
 
-        <div class="erp-years-strip">
-          <div class="erp-years-head">
-            <span><strong>Años vigentes en Argentina (formato ERP separado por <code>-</code>)</strong>${m.desde && m.hasta ? ` · ${m.desde} → ${m.hasta} (${yearsCount} años)` : " · Sin rango cargado"}</span>
-            <button class="btn btn-indigo btn-sm" data-copy="${esc(m.añosERP)}" ${!m.añosERP ? "disabled" : ""}>Copiar años "-"</button>
+        <div class="years-bar">
+          <div class="years-bar-info">
+            <div class="years-bar-lbl">Años ERP${m.anios.desde && m.anios.hasta ? ` (${m.anios.desde}–${m.anios.hasta})` : ""}</div>
+            <div class="years-bar-code">${m._aniosERP ? esc(m._aniosERP) : "Sin años cargados"}</div>
           </div>
-          <div class="erp-years-code">${m.añosERP ? esc(m.añosERP) : "Sin años definidos — hacé clic en Editar ficha para cargar Año Desde / Hasta"}</div>
-          ${cortesHtml}
-        </div>
-
-        <div class="quick-specs">
-          <div class="qspec">
-            <div class="qspec-lbl">🛞 Rodado Del. / Tras.</div>
-            <div class="qspec-val">${esc(s.rodado.cubierta_del || "—")} / ${esc(s.rodado.cubierta_tras || "—")}</div>
-          </div>
-          <div class="qspec">
-            <div class="qspec-lbl">⚙️ Cilindro / Motor</div>
-            <div class="qspec-val">${esc(s.motor.cilindro_diametro || s.motor.cilindrada_real || "—")}</div>
-          </div>
-          <div class="qspec">
-            <div class="qspec-lbl">⛓️ Transmisión</div>
-            <div class="qspec-val">${esc(s.transmision.paso || "—")}</div>
-          </div>
-          <div class="qspec">
-            <div class="qspec-lbl">🔧 SKUs ERP Intercap</div>
-            <div class="qspec-val">${m.erpParts.length > 0 ? `${m.erpParts.length} códigos vinculados` : "Catálogo técnico"}</div>
-          </div>
+          <button class="btn btn-indigo btn-sm" data-copy="${esc(m._aniosERP)}" ${!m._aniosERP ? "disabled" : ""}>Copiar años</button>
         </div>
       </section>
 
-      ${m.notas ? `<div class="alert alert-amber"><strong>Criterio Intercap AR:</strong> ${esc(m.notas)}</div>` : ""}
-      ${m.nivelFicha === "plataforma" ? `<div class="alert alert-sky"><strong>Referencia por plataforma (${esc(m.plataformaNombre)}):</strong> Datos base según marca, segmento y cilindrada. Usá <strong>Editar ficha</strong> para auditar medidas específicas.</div>` : ""}
-
-      <div class="detail-tabs">
-        <button class="dtab ${state.activeTab === "general" ? "active" : ""}" data-tab="general">Vista General</button>
-        <button class="dtab ${state.activeTab === "skus" ? "active" : ""}" data-tab="skus">SKUs ERP (${m.erpParts.length})</button>
-        <button class="dtab ${state.activeTab === "rodado_frenos" ? "active" : ""}" data-tab="rodado_frenos">Rodado, Llantas y Frenos</button>
-        <button class="dtab ${state.activeTab === "motor_transm" ? "active" : ""}" data-tab="motor_transm">Motor, Cilindro y Transmisión</button>
-        <button class="dtab ${state.activeTab === "opticas_elec" ? "active" : ""}" data-tab="opticas_elec">Ópticas, Luces y Eléctricos</button>
+      <div class="ficha-tabs">
+        ${tabsMeta.map(([k, lbl]) => `<button class="ftab ${state.activeTab === k ? "active" : ""}" data-tab="${k}">${lbl}</button>`).join("")}
       </div>
 
-      ${tabBody}
-      ${equivHtml}
+      <section class="spec-panel">
+        ${renderRows(tabData[state.activeTab] || tabData.resumen)}
+      </section>
+
+      ${extraHtml}
     `;
 
-    // Bind detail events
-    el.detailWorkspace.querySelectorAll("[data-copy]").forEach(btn => {
-      btn.addEventListener("click", () => copyText(btn.dataset.copy, "Copiado al portapapeles"));
+    el.detailWorkspace.querySelectorAll("[data-copy]").forEach(b => {
+      b.addEventListener("click", () => copyText(b.dataset.copy, "Copiado al portapapeles"));
     });
-    el.detailWorkspace.querySelectorAll("[data-tab]").forEach(btn => {
-      btn.addEventListener("click", () => renderDetail(id, btn.dataset.tab));
+    el.detailWorkspace.querySelectorAll("[data-tab]").forEach(b => {
+      b.addEventListener("click", () => renderDetail(id, b.dataset.tab));
     });
-    el.detailWorkspace.querySelectorAll("[data-goto-id]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.skuFilter = "";
-        renderDetail(btn.dataset.gotoId, "general");
-        renderList();
-      });
+    el.detailWorkspace.querySelectorAll("[data-goto-id]").forEach(b => {
+      b.addEventListener("click", () => { renderDetail(b.dataset.gotoId, "resumen"); renderList(); });
     });
-
-    const skuInp = document.getElementById("skuFilterInput");
-    if (skuInp) {
-      skuInp.addEventListener("input", () => {
-        state.skuFilter = skuInp.value;
-        const pos = skuInp.selectionStart;
-        renderDetail(id, state.activeTab);
-        const nextInp = document.getElementById("skuFilterInput");
-        if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(pos, pos); }
-      });
-    }
-
     const btnEdit = document.getElementById("btnEditCurrent");
     if (btnEdit) btnEdit.addEventListener("click", () => openEditModal(m));
-    const btnCopyRow = document.getElementById("btnCopyRowERP");
-    if (btnCopyRow) {
-      btnCopyRow.addEventListener("click", () => {
-        copyText(`${m.id}\t${m.marca} ${m.modelo}${ver} ${m.cc || ""}\t${m.añosERP}`, "Fila ID + Modelo + Años copiada para Excel");
-      });
-    }
   }
 
-  // Modal Edición / Alta
+  // ==================== EXPORTAR EXCEL (SheetJS) Y JSON ====================
+  function getExportTarget() {
+    if (selectedForExport.size > 0) return allMotos.filter(m => selectedForExport.has(m.id));
+    return filteredMotos;
+  }
+
+  function writeTextWorkbook(aoa, sheetName, filename) {
+    if (typeof window.XLSX === "undefined") return showToast("SheetJS no disponible");
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // Forzar TODAS las celdas a Texto (@) preservando ceros iniciales
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+    for (let R = range.s.r; R <= range.e.r; R++) {
+      for (let C = range.s.c; C <= range.e.c; C++) {
+        const addr = XLSX.utils.encode_cell({ r: R, c: C });
+        if (!ws[addr]) ws[addr] = { t: "s", v: "", z: "@" };
+        else { ws[addr].t = "s"; ws[addr].v = String(ws[addr].v ?? ""); ws[addr].z = "@"; }
+      }
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    XLSX.writeFile(wb, filename);
+  }
+
+  function exportXlsxFichas() {
+    const target = getExportTarget();
+    if (!target.length) return showToast("No hay motos para exportar");
+    const headers = [
+      "ID Moto", "Marca", "Modelo", "Versión", "CC", "Motor", "Segmento",
+      "Año Desde", "Año Hasta", "Años (Separados por \"-\")", "Estado", "Nivel", "Certeza",
+      "Cubierta Delantera", "Cubierta Trasera", "Llanta Delantera", "Llanta Trasera", "Montaje",
+      "Arquitectura", "Cilindrada Real", "Diámetro x Carrera", "Perno Pistón", "Refrigeración", "Alimentación",
+      "Freno Delantero", "Freno Trasero",
+      "Paso Transmisión", "Relación", "Anclaje Corona", "Eje Piñón", "Embrague",
+      "Faro Delantero", "Faro Trasero", "Exclusiones Ópticas",
+      "Encendido", "Estator", "Batería", "Bujía", "Filtro Aire", "Filtro Aceite", "Cables", "Notas"
+    ];
+    const aoa = [headers];
+    for (const m of target) {
+      const s = m.specs;
+      aoa.push([
+        m.id, m.marca, m.modelo, m.version, m.cc ? String(m.cc) : "", m.motor, m.segmento,
+        m.anios.desde ? String(m.anios.desde) : "", m.anios.hasta ? String(m.anios.hasta) : "", m._aniosERP,
+        m.estado, m.nivel, m.certeza,
+        s.rodado.cubierta_del || "", s.rodado.cubierta_tras || "", s.rodado.llanta_del || "", s.rodado.llanta_tras || "", s.rodado.montaje || "",
+        s.motor.arquitectura || "", s.motor.cilindrada_real || "", s.motor.cilindro_diametro || "", s.motor.perno_piston || "", s.motor.refrigeracion || "", s.motor.alimentacion || "",
+        s.frenos.delantero || "", s.frenos.trasero || "",
+        s.transmision.paso || "", s.transmision.relacion || "", s.transmision.anclaje_corona || "", s.transmision.eje_pinon || "", s.transmision.embrague || "",
+        s.opticas.faro_del || "", s.opticas.faro_tras || "", s.opticas.exclusiones || "",
+        s.electricos.encendido || "", s.electricos.estator || "", s.electricos.bateria || "", s.electricos.bujia || "",
+        s.filtros.filtro_aire || "", s.filtros.filtro_aceite || "", s.filtros.cables || "", m.notas || ""
+      ]);
+    }
+    writeTextWorkbook(aoa, "Fichas", `intercap_fichas_motos_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    el.exportBackdrop.hidden = true;
+    showToast(`Exportadas ${target.length} fichas a Excel (.xlsx)`);
+  }
+
+  function exportXlsxAniosERP() {
+    const target = getExportTarget();
+    if (!target.length) return showToast("No hay motos para exportar");
+    const aoa = [["ID Moto", "Descripción", "Años ( Separados por \"-\")"]];
+    for (const m of target) {
+      const ver = m.version && m.version !== "-" ? ` ${m.version}` : "";
+      const cc = m.cc ? ` ${m.cc}` : "";
+      aoa.push([m.id, `${m.marca} ${m.modelo}${ver}${cc}`.trim(), m._aniosERP]);
+    }
+    writeTextWorkbook(aoa, "Hoja1", `intercap_anios_erp_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    el.exportBackdrop.hidden = true;
+    showToast(`Exportados ${target.length} modelos para ERP (.xlsx)`);
+  }
+
+  function exportJson() {
+    const payload = {
+      version: CFG.VERSION || "2.0.0",
+      actualizado: new Date().toISOString().slice(0, 10),
+      motos: allMotos.map(stripInternal)
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "motos.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    el.exportBackdrop.hidden = true;
+    showToast("Descargado motos.json");
+  }
+
+  // ==================== IMPORTAR EXCEL O JSON CON VALIDACIÓN ====================
+  function validateIncomingMotos(rows) {
+    const errors = [];
+    const seen = new Set();
+    const existingMap = new Map(allMotos.map(m => [m.id, m]));
+    const parsedMotos = [];
+    let nuevas = 0, modificadas = 0;
+
+    rows.forEach((raw, idx) => {
+      const rowNum = idx + 2;
+      let id = String(raw.id || "").trim().toUpperCase();
+      if (/^\d{1,5}$/.test(id)) id = id.padStart(5, "0");
+
+      if (!/^(\d{5}|NEW\d{2,4})$/.test(id)) {
+        errors.push(`Fila ${rowNum}: ID Moto inválido ("${id}"). Debe tener 5 dígitos.`);
+        return;
+      }
+      if (seen.has(id)) {
+        errors.push(`Fila ${rowNum}: ID Moto duplicado (${id}).`);
+        return;
+      }
+      seen.add(id);
+
+      if (!validExcelIds.has(id) && !id.startsWith("NEW")) {
+        errors.push(`Fila ${rowNum}: ID ${id} no existe en MODELOS Y AÑOS DE MOTOS.xlsx.`);
+        return;
+      }
+
+      const d = raw.anios?.desde ? parseInt(raw.anios.desde, 10) : null;
+      const h = raw.anios?.hasta ? parseInt(raw.anios.hasta, 10) : null;
+      if (d && (d < CFG.ANIO_MIN || d > CFG.ANIO_MAX)) {
+        errors.push(`Fila ${rowNum} (${id}): Año Desde ${d} fuera de rango (${CFG.ANIO_MIN}–${CFG.ANIO_MAX}).`);
+        return;
+      }
+      if (h && (h < CFG.ANIO_MIN || h > CFG.ANIO_MAX)) {
+        errors.push(`Fila ${rowNum} (${id}): Año Hasta ${h} fuera de rango (${CFG.ANIO_MIN}–${CFG.ANIO_MAX}).`);
+        return;
+      }
+      if (d && h && d > h) {
+        errors.push(`Fila ${rowNum} (${id}): Año Desde (${d}) es mayor que Año Hasta (${h}).`);
+        return;
+      }
+      if (raw._rawYearsStr && /(^-|-$|--)/.test(raw._rawYearsStr.trim())) {
+        errors.push(`Fila ${rowNum} (${id}): Guion suelto en cadena de años ("${raw._rawYearsStr}").`);
+        return;
+      }
+
+      const norm = normalizeMoto({ ...raw, id });
+      parsedMotos.push(norm);
+      if (existingMap.has(id)) modificadas++;
+      else nuevas++;
+    });
+
+    return { parsedMotos, nuevas, modificadas, errors };
+  }
+
+  function handleImportFile(file) {
+    if (!file) return;
+    const isJson = file.name.toLowerCase().endsWith(".json");
+    const reader = new FileReader();
+
+    reader.onload = (ev) => {
+      try {
+        let incoming = [];
+        if (isJson) {
+          const parsed = JSON.parse(ev.target.result);
+          incoming = Array.isArray(parsed) ? parsed : (parsed.motos || []);
+        } else {
+          if (typeof window.XLSX === "undefined") return showToast("SheetJS no cargado");
+          const wb = XLSX.read(new Uint8Array(ev.target.result), { type: "array" });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(ws, { defval: "", raw: false });
+          incoming = jsonRows.map(r => {
+            const yearsStr = String(r['Años (Separados por "-")'] || r['Años ( Separados por "-")'] || "").trim();
+            let d = parseInt(r["Año Desde"], 10) || null;
+            let h = parseInt(r["Año Hasta"], 10) || null;
+            if ((!d || !h) && yearsStr) {
+              const nums = yearsStr.split("-").map(x => parseInt(x, 10)).filter(n => n >= 1970 && n <= 2035);
+              if (nums.length) { d = d || Math.min(...nums); h = h || Math.max(...nums); }
+            }
+            return {
+              id: r["ID Moto"] || r["Id"] || r["id"],
+              marca: r["Marca"], modelo: r["Modelo"], version: r["Versión"] || "-",
+              cc: r["CC"] || r["Cilindrada"], motor: r["Motor"] || "4T", segmento: r["Segmento"] || "",
+              anios: { desde: d, hasta: h, cortes: [] },
+              _rawYearsStr: yearsStr,
+              estado: r["Estado"] || "", nivel: r["Nivel"] || "auditada", certeza: r["Certeza"] || "C2",
+              fuente: `Importado de ${file.name}`,
+              specs: {
+                rodado: { cubierta_del: r["Cubierta Delantera"], cubierta_tras: r["Cubierta Trasera"], llanta_del: r["Llanta Delantera"], llanta_tras: r["Llanta Trasera"], montaje: r["Montaje"] },
+                motor: { arquitectura: r["Arquitectura"], cilindrada_real: r["Cilindrada Real"], cilindro_diametro: r["Diámetro x Carrera"], perno_piston: r["Perno Pistón"], refrigeracion: r["Refrigeración"], alimentacion: r["Alimentación"] },
+                frenos: { delantero: r["Freno Delantero"], trasero: r["Freno Trasero"] },
+                transmision: { paso: r["Paso Transmisión"], relacion: r["Relación"], anclaje_corona: r["Anclaje Corona"], eje_pinon: r["Eje Piñón"], embrague: r["Embrague"] },
+                opticas: { faro_del: r["Faro Delantero"], faro_tras: r["Faro Trasero"], exclusiones: r["Exclusiones Ópticas"] },
+                electricos: { encendido: r["Encendido"], estator: r["Estator"], bateria: r["Batería"], bujia: r["Bujía"] },
+                filtros: { filtro_aire: r["Filtro Aire"], filtro_aceite: r["Filtro Aceite"], cables: r["Cables"] }
+              },
+              notas: r["Notas"] || ""
+            };
+          });
+        }
+
+        const res = validateIncomingMotos(incoming);
+        pendingImport = { ...res, isFullReplace: isJson && res.parsedMotos.length >= 1000 };
+
+        el.importPreview.innerHTML = `
+          <div class="import-summary">
+            <div><strong>Archivo:</strong> ${esc(file.name)} (${incoming.length} filas leídas)</div>
+            <div>• Motos válidas a actualizar: <strong>${res.modificadas}</strong> · Nuevas: <strong>${res.nuevas}</strong></div>
+            <div>• Errores de validación: <strong style="color:${res.errors.length ? "var(--red)" : "var(--green)"}">${res.errors.length}</strong></div>
+            ${res.errors.length ? `<div class="import-errors">${res.errors.slice(0, 15).map(e => `<div>• ${esc(e)}</div>`).join("")}${res.errors.length > 15 ? `<div>... y ${res.errors.length - 15} errores más.</div>` : ""}</div>` : ""}
+          </div>
+        `;
+        el.importPreview.hidden = false;
+        el.importActions.hidden = res.parsedMotos.length === 0;
+      } catch (err) {
+        showToast("Error leyendo el archivo: " + err.message);
+      }
+    };
+
+    if (isJson) reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
+  }
+
+  function applyPendingImport() {
+    if (!pendingImport || !pendingImport.parsedMotos.length) return;
+    if (pendingImport.isFullReplace) {
+      allMotos = pendingImport.parsedMotos;
+    } else {
+      const map = new Map(allMotos.map(m => [m.id, m]));
+      for (const m of pendingImport.parsedMotos) {
+        const prev = map.get(m.id);
+        if (prev) {
+          // Conservar cortes y equivalentes si no vinieron en el Excel plano
+          if (!m.anios.cortes.length && prev.anios.cortes.length) m.anios.cortes = prev.anios.cortes;
+          if (!m.equivalentes.length && prev.equivalentes.length) m.equivalentes = prev.equivalentes;
+        }
+        map.set(m.id, m);
+      }
+      allMotos = [...map.values()];
+    }
+    sortMotos();
+    saveData();
+    populateSelects();
+    applyFilters();
+    if (state.activeId) renderDetail(state.activeId, state.activeTab);
+    el.importBackdrop.hidden = true;
+    showToast(`Importadas ${pendingImport.parsedMotos.length} motos. Podés descargar el motos.json actualizado en Exportar.`);
+    pendingImport = null;
+  }
+
+  // ==================== MODAL EDICIÓN / ALTA ====================
   function updateFormYearsPreview() {
     el.formYearsPreview.textContent = formatYearsERP(el.motoForm.desde.value, el.motoForm.hasta.value) || "—";
-  }
-
-  function fillSpecsIntoForm(s) {
-    const f = el.motoForm;
-    f.cubierta_del.value = s?.rodado?.cubierta_del || "";
-    f.cubierta_tras.value = s?.rodado?.cubierta_tras || "";
-    f.llanta_del.value = s?.rodado?.llanta_del || "";
-    f.llanta_tras.value = s?.rodado?.llanta_tras || "";
-    f.montaje.value = s?.rodado?.montaje || "";
-    f.arquitectura.value = s?.motor?.arquitectura || "";
-    f.cilindrada_real.value = s?.motor?.cilindrada_real || "";
-    f.cilindro_diametro.value = s?.motor?.cilindro_diametro || "";
-    f.perno_piston.value = s?.motor?.perno_piston || "";
-    f.altura_cilindro.value = s?.motor?.altura_cilindro || "";
-    f.refrigeracion.value = s?.motor?.refrigeracion || "";
-    f.alimentacion.value = s?.motor?.alimentacion || "";
-    f.freno_del.value = s?.frenos?.delantero || "";
-    f.freno_tras.value = s?.frenos?.trasero || "";
-    f.paso.value = s?.transmision?.paso || "";
-    f.relacion.value = s?.transmision?.relacion || "";
-    f.anclaje_corona.value = s?.transmision?.anclaje_corona || "";
-    f.eje_pinon.value = s?.transmision?.eje_pinon || "";
-    f.embrague.value = s?.transmision?.embrague || "";
-    f.faro_del.value = s?.opticas?.faro_del || "";
-    f.faro_tras.value = s?.opticas?.faro_tras || "";
-    f.exclusiones.value = s?.opticas?.exclusiones || "";
-    f.encendido.value = s?.electricos?.encendido || "";
-    f.estator.value = s?.electricos?.estator || "";
-    f.bateria.value = s?.electricos?.bateria || "";
-    f.bujia.value = s?.electricos?.bujia || "";
-    f.filtro_aire.value = s?.filtros_cables?.filtro_aire || "";
-    f.filtro_aceite.value = s?.filtros_cables?.filtro_aceite || "";
-    f.cables.value = s?.filtros_cables?.cables || "";
   }
 
   function openEditModal(moto) {
     const f = el.motoForm;
     f.reset();
     const isNew = !moto;
-    el.editModalTitle.textContent = isNew ? "Agregar nueva moto / venidera" : `Editar ficha · ${moto.id} (${moto.marca} ${moto.modelo})`;
+    el.editModalTitle.textContent = isNew ? "Agregar nueva moto" : `Editar · ${moto.id} (${moto.marca} ${moto.modelo})`;
     f.dataset.mode = isNew ? "new" : "edit";
 
     if (isNew) {
       f.id.readOnly = false;
-      f.id.value = "NEW" + String(customStore.extras.length + 10).padStart(2, "0");
+      f.id.value = "NEW" + String(allMotos.filter(m => m.id.startsWith("NEW")).length + 1).padStart(2, "0");
       f.estado.value = "lanzamiento";
       f.certeza.value = "C2";
       f.desde.value = 2025;
@@ -668,69 +724,46 @@
       f.version.value = moto.version || "-";
       f.cc.value = moto.cc || "";
       f.motor.value = moto.motor || "4T";
-      f.desde.value = moto.desde || "";
-      f.hasta.value = moto.hasta || "";
+      f.segmento.value = moto.segmento || "";
+      f.desde.value = moto.anios.desde || "";
+      f.hasta.value = moto.anios.hasta || "";
       f.estado.value = moto.estado || "vigente";
-      f.certeza.value = (["C1", "C2", "C3", "C4"].includes(moto.certeza) ? moto.certeza : "C2");
-      f.plataforma.value = moto.plataforma || "";
+      f.certeza.value = ["C1", "C2", "C3", "C4"].includes(moto.certeza) ? moto.certeza : "C2";
+      const s = moto.specs;
+      f.cubierta_del.value = s.rodado.cubierta_del || "";
+      f.cubierta_tras.value = s.rodado.cubierta_tras || "";
+      f.llanta_del.value = s.rodado.llanta_del || "";
+      f.llanta_tras.value = s.rodado.llanta_tras || "";
+      f.montaje.value = s.rodado.montaje || "";
+      f.arquitectura.value = s.motor.arquitectura || "";
+      f.cilindrada_real.value = s.motor.cilindrada_real || "";
+      f.cilindro_diametro.value = s.motor.cilindro_diametro || "";
+      f.perno_piston.value = s.motor.perno_piston || "";
+      f.refrigeracion.value = s.motor.refrigeracion || "";
+      f.alimentacion.value = s.motor.alimentacion || "";
+      f.freno_del.value = s.frenos.delantero || "";
+      f.freno_tras.value = s.frenos.trasero || "";
+      f.paso.value = s.transmision.paso || "";
+      f.relacion.value = s.transmision.relacion || "";
+      f.anclaje_corona.value = s.transmision.anclaje_corona || "";
+      f.embrague.value = s.transmision.embrague || "";
+      f.faro_del.value = s.opticas.faro_del || "";
+      f.faro_tras.value = s.opticas.faro_tras || "";
+      f.exclusiones.value = s.opticas.exclusiones || "";
+      f.encendido.value = s.electricos.encendido || "";
+      f.bateria.value = s.electricos.bateria || "";
+      f.bujia.value = s.electricos.bujia || "";
+      f.filtro_aceite.value = s.filtros.filtro_aceite || "";
       f.notas.value = moto.notas || "";
-      fillSpecsIntoForm(moto.specs);
     }
-
     updateFormYearsPreview();
     el.editBackdrop.hidden = false;
   }
 
-  function exportCSV() {
-    const target = selectedForExport.size > 0
-      ? allMotos.filter(m => selectedForExport.has(m.id))
-      : filteredMotos.slice(0, 500);
-    if (!target.length) return showToast("No hay motos para exportar");
-
-    const headers = [
-      "ID Moto", "Marca", "Modelo", "Versión", "CC", "Motor",
-      "Años ( Separados por \"-\")", "Estado", "Segmento", "SKUs ERP",
-      "Cubierta Delantera", "Cubierta Trasera", "Cilindro", "Freno Del.", "Freno Tras.",
-      "Transmisión", "Bujía", "Filtro Aceite", "Faro Delantero", "Faro Trasero"
-    ];
-    const cell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const rows = [headers.map(cell).join(";")];
-
-    for (const m of target) {
-      const s = m.specs;
-      rows.push([
-        m.id, m.marca, m.modelo, m.version, m.cc || "", m.motor,
-        m.añosERP, m.estado, m.segmento, m.erpParts.map(p => p.sku).join(" | "),
-        s.rodado.cubierta_del, s.rodado.cubierta_tras, s.motor.cilindro_diametro,
-        s.frenos.delantero, s.frenos.trasero, s.transmision.relacion,
-        s.electricos.bujia, s.filtros_cables.filtro_aceite,
-        s.opticas.faro_del, s.opticas.faro_tras
-      ].map(cell).join(";"));
-    }
-
-    const blob = new Blob(["\uFEFF" + rows.join("\r\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `intercap_motos_erp_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exportadas ${target.length} motos a CSV formato ERP`);
-  }
-
   function resetFilters() {
-    state.query = "";
-    state.preset = "all";
-    state.marca = "";
-    state.segmento = "";
-    state.anio = "";
-    state.motor = "";
-    el.searchInput.value = "";
-    el.filterMarca.value = "";
-    el.filterSegmento.value = "";
-    el.filterAnio.value = "";
-    el.filterMotor.value = "";
-    el.quickPills.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p.dataset.preset === "all"));
+    state.query = ""; state.marca = ""; state.estado = ""; state.segmento = ""; state.anio = ""; state.motor = "";
+    el.searchInput.value = ""; el.filterMarca.value = ""; el.filterEstado.value = "";
+    el.filterSegmento.value = ""; el.filterAnio.value = ""; el.filterMotor.value = "";
     applyFilters();
   }
 
@@ -739,69 +772,147 @@
     el.btnResetFiltros.addEventListener("click", resetFilters);
     el.searchInput.addEventListener("input", () => { state.query = el.searchInput.value; applyFilters(); });
     el.btnClearSearch.addEventListener("click", () => { state.query = ""; el.searchInput.value = ""; applyFilters(); });
-
-    el.quickPills.addEventListener("click", (e) => {
-      const btn = e.target.closest(".pill");
-      if (!btn) return;
-      state.preset = btn.dataset.preset;
-      el.quickPills.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p === btn));
-      applyFilters();
-    });
-
     el.filterMarca.addEventListener("change", () => { state.marca = el.filterMarca.value; applyFilters(); });
+    el.filterEstado.addEventListener("change", () => { state.estado = el.filterEstado.value; applyFilters(); });
     el.filterSegmento.addEventListener("change", () => { state.segmento = el.filterSegmento.value; applyFilters(); });
     el.filterAnio.addEventListener("input", () => { state.anio = el.filterAnio.value; applyFilters(); });
     el.filterMotor.addEventListener("change", () => { state.motor = el.filterMotor.value; applyFilters(); });
 
     el.btnPrevPage.addEventListener("click", () => { if (state.page > 1) { state.page--; renderList(); } });
     el.btnNextPage.addEventListener("click", () => {
-      const tp = Math.ceil(filteredMotos.length / PAGE_SIZE);
-      if (state.page < tp) { state.page++; renderList(); }
+      if (state.page < Math.ceil(filteredMotos.length / PAGE_SIZE)) { state.page++; renderList(); }
     });
 
     el.motoList.addEventListener("click", (e) => {
       const chk = e.target.closest(".moto-row-chk");
       if (chk) {
-        const cid = chk.dataset.chkId;
-        if (chk.checked) selectedForExport.add(cid);
-        else selectedForExport.delete(cid);
-        updateKPIs();
+        if (chk.checked) selectedForExport.add(chk.dataset.chkId);
+        else selectedForExport.delete(chk.dataset.chkId);
+        updateSelectionUI();
         return;
       }
       const row = e.target.closest(".moto-row");
-      if (row) {
-        state.skuFilter = "";
-        renderDetail(row.dataset.id, "general");
-        renderList();
-      }
+      if (row) { renderDetail(row.dataset.id, "resumen"); renderList(); }
     });
 
     el.chkSelectVisible.addEventListener("change", () => {
       const start = (state.page - 1) * PAGE_SIZE;
-      const slice = filteredMotos.slice(start, start + PAGE_SIZE);
-      for (const m of slice) {
+      for (const m of filteredMotos.slice(start, start + PAGE_SIZE)) {
         if (el.chkSelectVisible.checked) selectedForExport.add(m.id);
         else selectedForExport.delete(m.id);
       }
-      updateKPIs();
+      updateSelectionUI();
       renderList();
     });
 
-    el.btnClearSelection.addEventListener("click", () => {
-      selectedForExport.clear();
-      updateKPIs();
-      renderList();
+    el.btnClearSelection.addEventListener("click", () => { selectedForExport.clear(); updateSelectionUI(); renderList(); });
+
+    // Export modal
+    el.btnExportar.addEventListener("click", () => {
+      const n = getExportTarget().length;
+      el.exportScopeText.textContent = selectedForExport.size > 0
+        ? `Exportando ${n} motos seleccionadas.`
+        : `Exportando ${n.toLocaleString("es-AR")} motos visibles con los filtros actuales.`;
+      el.exportBackdrop.hidden = false;
+    });
+    el.btnCloseExport.addEventListener("click", () => { el.exportBackdrop.hidden = true; });
+    el.btnExpXlsxFichas.addEventListener("click", exportXlsxFichas);
+    el.btnExpXlsxERP.addEventListener("click", exportXlsxAniosERP);
+    el.btnExpJson.addEventListener("click", exportJson);
+
+    // Import modal
+    el.btnImportar.addEventListener("click", () => {
+      el.inputImportFile.value = "";
+      el.importPreview.hidden = true;
+      el.importActions.hidden = true;
+      pendingImport = null;
+      el.importBackdrop.hidden = false;
+    });
+    el.btnCloseImport.addEventListener("click", () => { el.importBackdrop.hidden = true; });
+    el.btnCancelImport.addEventListener("click", () => { el.importBackdrop.hidden = true; });
+    el.inputImportFile.addEventListener("change", (e) => handleImportFile(e.target.files[0]));
+    el.btnConfirmImport.addEventListener("click", applyPendingImport);
+    el.btnResetLocal.addEventListener("click", () => {
+      if (!confirm("¿Restaurar los datos originales y borrar las ediciones de este navegador?")) return;
+      localStorage.removeItem(STORAGE_KEY);
+      loadData();
+      populateSelects();
+      applyFilters();
+      if (allMotos[0]) renderDetail(allMotos[0].id, "resumen");
+      el.importBackdrop.hidden = true;
+      showToast("Datos restaurados");
     });
 
-    // Atajos de teclado: "/" enfoca buscador, ↑/↓ navega motos
+    // Edit modal
+    el.btnNuevaMoto.addEventListener("click", () => openEditModal(null));
+    el.btnCloseEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
+    el.btnCancelEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
+    el.motoForm.desde.addEventListener("input", updateFormYearsPreview);
+    el.motoForm.hasta.addEventListener("input", updateFormYearsPreview);
+
+    el.motoForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = el.motoForm;
+      const id = f.id.value.trim().toUpperCase();
+      const d = parseInt(f.desde.value, 10) || null;
+      const h = parseInt(f.hasta.value, 10) || null;
+      if (d && h && d > h) return showToast("Año Desde no puede ser mayor que Año Hasta");
+
+      const prev = allMotos.find(x => x.id === id);
+      if (f.dataset.mode === "new" && prev) return showToast(`El ID ${id} ya existe`);
+
+      const updated = normalizeMoto({
+        id,
+        marca: f.marca.value,
+        modelo: f.modelo.value,
+        version: f.version.value || "-",
+        cc: f.cc.value,
+        motor: f.motor.value,
+        segmento: f.segmento.value || "Sin clasificar",
+        anios: { desde: d, hasta: h, cortes: prev?.anios?.cortes || [] },
+        estado: f.estado.value,
+        nivel: "auditada",
+        certeza: f.certeza.value,
+        fuente: "Editado por usuario",
+        equivalentes: prev?.equivalentes || [],
+        specs: {
+          rodado: { cubierta_del: f.cubierta_del.value.trim(), cubierta_tras: f.cubierta_tras.value.trim(), llanta_del: f.llanta_del.value.trim(), llanta_tras: f.llanta_tras.value.trim(), montaje: f.montaje.value.trim() },
+          motor: { arquitectura: f.arquitectura.value.trim(), cilindrada_real: f.cilindrada_real.value.trim(), cilindro_diametro: f.cilindro_diametro.value.trim(), perno_piston: f.perno_piston.value.trim(), refrigeracion: f.refrigeracion.value.trim(), alimentacion: f.alimentacion.value.trim() },
+          frenos: { delantero: f.freno_del.value.trim(), trasero: f.freno_tras.value.trim() },
+          transmision: { paso: f.paso.value.trim(), relacion: f.relacion.value.trim(), anclaje_corona: f.anclaje_corona.value.trim(), eje_pinon: prev?.specs?.transmision?.eje_pinon || "", embrague: f.embrague.value.trim() },
+          opticas: { faro_del: f.faro_del.value.trim(), faro_tras: f.faro_tras.value.trim(), exclusiones: f.exclusiones.value.trim() },
+          electricos: { encendido: f.encendido.value.trim(), estator: prev?.specs?.electricos?.estator || "", bateria: f.bateria.value.trim(), bujia: f.bujia.value.trim() },
+          filtros: { filtro_aire: prev?.specs?.filtros?.filtro_aire || "", filtro_aceite: f.filtro_aceite.value.trim(), cables: prev?.specs?.filtros?.cables || "" }
+        },
+        notas: f.notas.value.trim()
+      });
+
+      if (prev) {
+        const idx = allMotos.findIndex(x => x.id === id);
+        allMotos[idx] = updated;
+      } else {
+        allMotos.push(updated);
+      }
+      sortMotos();
+      saveData();
+      populateSelects();
+      applyFilters();
+      el.editBackdrop.hidden = true;
+      renderDetail(id, "resumen");
+      renderList();
+      showToast(`Ficha ${id} guardada`);
+    });
+
+    // Atajos teclado
     document.addEventListener("keydown", (e) => {
-      if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
         e.preventDefault();
         el.searchInput.focus();
       } else if (e.key === "Escape") {
+        el.exportBackdrop.hidden = true;
+        el.importBackdrop.hidden = true;
         el.editBackdrop.hidden = true;
-        el.backupBackdrop.hidden = true;
-      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "SELECT" && el.editBackdrop.hidden) {
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && el.editBackdrop.hidden) {
         if (!filteredMotos.length) return;
         const idx = filteredMotos.findIndex(m => m.id === state.activeId);
         const nextIdx = e.key === "ArrowDown" ? Math.min(filteredMotos.length - 1, idx + 1) : Math.max(0, idx - 1);
@@ -813,125 +924,18 @@
         }
       }
     });
-
-    // Modals & Backup
-    el.btnNuevaMoto.addEventListener("click", () => openEditModal(null));
-    el.btnCloseEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
-    el.btnCancelEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
-    el.motoForm.desde.addEventListener("input", updateFormYearsPreview);
-    el.motoForm.hasta.addEventListener("input", updateFormYearsPreview);
-    el.formPlataforma.addEventListener("change", () => {
-      const k = el.formPlataforma.value;
-      if (k && window.PLATAFORMAS_BASE[k]) {
-        fillSpecsIntoForm(window.PLATAFORMAS_BASE[k]);
-        showToast("Plantilla aplicada");
-      }
-    });
-
-    el.motoForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const f = el.motoForm;
-      const id = f.id.value.trim().toUpperCase();
-      if (!id) return;
-
-      const payload = {
-        id,
-        marca: f.marca.value.trim().toUpperCase(),
-        modelo: f.modelo.value.trim().toUpperCase(),
-        version: f.version.value.trim() || "-",
-        cc: parseInt(f.cc.value, 10) || 0,
-        motor: f.motor.value,
-        desde: parseInt(f.desde.value, 10) || null,
-        hasta: parseInt(f.hasta.value, 10) || null,
-        estado: f.estado.value,
-        certeza: f.certeza.value,
-        plataforma: f.plataforma.value,
-        notas: f.notas.value.trim(),
-        overrides: {
-          rodado: { cubierta_del: f.cubierta_del.value.trim(), cubierta_tras: f.cubierta_tras.value.trim(), llanta_del: f.llanta_del.value.trim(), llanta_tras: f.llanta_tras.value.trim(), montaje: f.montaje.value.trim() },
-          motor: { arquitectura: f.arquitectura.value.trim(), cilindrada_real: f.cilindrada_real.value.trim(), cilindro_diametro: f.cilindro_diametro.value.trim(), perno_piston: f.perno_piston.value.trim(), altura_cilindro: f.altura_cilindro.value.trim(), refrigeracion: f.refrigeracion.value.trim(), alimentacion: f.alimentacion.value.trim() },
-          frenos: { delantero: f.freno_del.value.trim(), trasero: f.freno_tras.value.trim() },
-          transmision: { paso: f.paso.value.trim(), relacion: f.relacion.value.trim(), anclaje_corona: f.anclaje_corona.value.trim(), eje_pinon: f.eje_pinon.value.trim(), embrague: f.embrague.value.trim() },
-          opticas: { faro_del: f.faro_del.value.trim(), faro_tras: f.faro_tras.value.trim(), exclusiones: f.exclusiones.value.trim() },
-          electricos: { encendido: f.encendido.value.trim(), estator: f.estator.value.trim(), bateria: f.bateria.value.trim(), bujia: f.bujia.value.trim() },
-          filtros_cables: { filtro_aire: f.filtro_aire.value.trim(), filtro_aceite: f.filtro_aceite.value.trim(), cables: f.cables.value.trim() }
-        }
-      };
-
-      if (f.dataset.mode === "new") {
-        if (allMotos.some(x => x.id === id)) return showToast(`El ID ${id} ya existe`);
-        customStore.extras.push({ id: payload.id, marca: payload.marca, modelo: payload.modelo, version: payload.version, cc: payload.cc, motor: payload.motor, desde: payload.desde, hasta: payload.hasta });
-      }
-      customStore.overrides[id] = payload;
-      saveCustomStore();
-      buildCatalog();
-      populateSelects();
-      updateKPIs();
-      applyFilters();
-      el.editBackdrop.hidden = true;
-      renderDetail(id, "general");
-      renderList();
-      showToast(`Ficha ${id} guardada`);
-    });
-
-    el.btnExportarERP.addEventListener("click", exportCSV);
-    el.btnBackupJson.addEventListener("click", () => { el.backupBackdrop.hidden = false; });
-    el.btnCloseBackup.addEventListener("click", () => { el.backupBackdrop.hidden = true; });
-    el.btnDownloadJson.addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(customStore, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `intercap_motos_backup_${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast("Respaldo JSON descargado");
-    });
-    el.btnTriggerImportJson.addEventListener("click", () => el.inputImportJson.click());
-    el.inputImportJson.addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(reader.result);
-          customStore = { overrides: parsed.overrides || {}, extras: Array.isArray(parsed.extras) ? parsed.extras : [] };
-          saveCustomStore();
-          buildCatalog();
-          populateSelects();
-          updateKPIs();
-          applyFilters();
-          el.backupBackdrop.hidden = true;
-          showToast("Respaldo importado");
-        } catch { showToast("Archivo JSON inválido"); }
-      };
-      reader.readAsText(file);
-    });
-    el.btnResetLocal.addEventListener("click", () => {
-      if (!confirm("¿Restaurar los datos por defecto?")) return;
-      localStorage.removeItem(STORAGE_KEY);
-      customStore = { overrides: {}, extras: [] };
-      buildCatalog();
-      populateSelects();
-      updateKPIs();
-      applyFilters();
-      el.backupBackdrop.hidden = true;
-      showToast("Datos restaurados");
-    });
   }
 
   // Init
-  loadCustomStore();
-  buildCatalog();
+  loadData();
   populateSelects();
-  updateKPIs();
+  updateSelectionUI();
   applyFilters();
   bindEvents();
 
-  // Mostrar automáticamente Gilera Smash 110 (00204) o la primera moto al abrir
   const initial = allMotos.find(m => m.id === "00204") || allMotos[0];
   if (initial) {
-    renderDetail(initial.id, "general");
+    renderDetail(initial.id, "resumen");
     renderList();
   }
 })();

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catálogo Técnico de Motos AR — Intercap",
+  "type": "object",
+  "required": ["version", "actualizado", "motos"],
+  "properties": {
+    "version": { "type": "string" },
+    "actualizado": { "type": "string" },
+    "motos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "marca", "modelo", "version", "cc", "motor", "anios", "estado", "nivel", "specs"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^([0-9]{5}|NEW[0-9]{2,4})$" },
+          "marca": { "type": "string" },
+          "modelo": { "type": "string" },
+          "version": { "type": "string" },
+          "cc": { "type": "integer", "minimum": 0 },
+          "motor": { "type": "string", "enum": ["4T", "2T", "E", ""] },
+          "segmento": { "type": "string" },
+          "anios": {
+            "type": "object",
+            "properties": {
+              "desde": { "type": ["integer", "null"], "minimum": 1970, "maximum": 2035 },
+              "hasta": { "type": ["integer", "null"], "minimum": 1970, "maximum": 2035 },
+              "cortes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["pieza", "desde", "hasta"],
+                  "properties": {
+                    "pieza": { "type": "string" },
+                    "desde": { "type": "integer" },
+                    "hasta": { "type": "integer" },
+                    "certeza": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "estado": { "type": "string", "enum": ["vigente", "discontinuada", "lanzamiento", ""] },
+          "nivel": { "type": "string", "enum": ["auditada", "referencia"] },
+          "certeza": { "type": "string" },
+          "fuente": { "type": "string" },
+          "equivalentes": { "type": "array", "items": { "type": "string" } },
+          "specs": {
+            "type": "object",
+            "properties": {
+              "rodado": { "type": "object" },
+              "motor": { "type": "object" },
+              "frenos": { "type": "object" },
+              "transmision": { "type": "object" },
+              "opticas": { "type": "object" },
+              "electricos": { "type": "object" },
+              "filtros": { "type": "object" }
+            }
+          },
+          "notas": { "type": "string" }
+        }
+      }
+    }
+  }
+}
