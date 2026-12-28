@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>e-biz INTERCAP · Ficha Técnica de Motos y Repuestos AR</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Header único, moderno y compacto con acento corporativo Intercap -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="ic-logo" id="logoReset" title="Reiniciar filtros">
+        <svg viewBox="0 0 46 34" width="38" height="28" fill="none" aria-hidden="true">
+          <path d="M12 28H35C39.4 28 43 24.4 43 20C43 16 40 12.7 36.1 12.1C34.7 6.8 29.9 3 24.2 3C17.8 3 12.5 7.9 11.9 14.2C7.4 14.8 4 18.6 4 23.2C4 25.9 6.2 28 8.9 28H12Z" stroke="#2E267A" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="17" y="13" width="12" height="10" rx="2" fill="#A2C617"/>
+          <circle cx="20" cy="26" r="2.2" fill="#2E267A"/>
+          <circle cx="27" cy="26" r="2.2" fill="#2E267A"/>
+        </svg>
+        <div class="ic-logo-text">
+          <span class="ic-logo-ebiz">e-biz <span class="ic-logo-sub">INTERCAP</span></span>
+          <span class="ic-logo-tag">FICHA TÉCNICA &amp; REPUESTOS AR</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="header-search">
+      <svg class="search-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"></circle>
+        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+      </svg>
+      <input
+        type="text"
+        id="searchInput"
+        placeholder="Buscar moto, ID (00204), SKU ERP, código ORA/EBC/Pietcard/Riffel o medida (80/100-14)..."
+        autocomplete="off"
+      />
+      <kbd class="search-kbd">/</kbd>
+      <button class="search-clear" id="btnClearSearch" title="Limpiar" hidden>✕</button>
+    </div>
+
+    <div class="header-actions">
+      <button class="btn btn-lime" id="btnNuevaMoto">＋ Nueva moto</button>
+      <button class="btn btn-indigo" id="btnExportarERP">Exportar ERP <span class="btn-count" id="kpiSeleccion">0</span></button>
+      <button class="btn btn-ghost" id="btnBackupJson" title="Respaldo JSON / Sincronización">Respaldo</button>
+      <input type="file" id="inputImportJson" accept=".json" hidden />
+    </div>
+  </header>
+  <div class="lime-accent-line"></div>
+
+  <!-- Workbench de 2 Paneles (Explorador Izquierdo + Ficha Completa Derecha) -->
+  <div class="workbench">
+    <!-- Panel Izquierdo: Explorador rápido de motos -->
+    <aside class="explorer-pane">
+      <div class="explorer-filters">
+        <div class="pill-strip" id="quickPills">
+          <button class="pill active" data-preset="all">Todas <span id="kpiTotal">0</span></button>
+          <button class="pill" data-preset="skus">Con SKUs ERP <span id="kpiConSku">0</span></button>
+          <button class="pill" data-preset="auditadas">Fichas AR <span id="kpiAuditadas">0</span></button>
+          <button class="pill" data-preset="vigentes">Vigentes</button>
+          <button class="pill" data-preset="lanzamiento">2024–2027</button>
+          <button class="pill" data-preset="seleccion">Sel.</button>
+        </div>
+
+        <div class="compact-selects">
+          <select id="filterMarca" aria-label="Marca"><option value="">Todas las marcas</option></select>
+          <select id="filterSegmento" aria-label="Segmento"><option value="">Todos los segmentos</option></select>
+        </div>
+
+        <div class="compact-selects-3">
+          <input type="number" id="filterAnio" placeholder="Año (2025)" min="1970" max="2035" />
+          <select id="filterMotor" aria-label="Motor">
+            <option value="">Motor</option>
+            <option value="4T">4T</option>
+            <option value="2T">2T</option>
+            <option value="E">Eléctr.</option>
+          </select>
+          <button class="btn-reset-mini" id="btnResetFiltros" title="Limpiar filtros">Limpiar</button>
+        </div>
+      </div>
+
+      <div class="explorer-meta">
+        <span id="resultCount">0 motos</span>
+        <div class="explorer-meta-right">
+          <label class="sel-chk-lbl"><input type="checkbox" id="chkSelectVisible" /> Sel. pág.</label>
+          <button class="link-mini" id="btnClearSelection" hidden>Quitar</button>
+        </div>
+      </div>
+
+      <div class="moto-list" id="motoList"></div>
+
+      <div class="explorer-pager">
+        <button class="pg-btn" id="btnPrevPage">‹ Ant.</button>
+        <span id="pageInfo">1 / 1</span>
+        <button class="pg-btn" id="btnNextPage">Sig. ›</button>
+      </div>
+    </aside>
+
+    <!-- Panel Derecho: Ficha Técnica Individual (Bento Workbench) -->
+    <main class="detail-workspace" id="detailWorkspace">
+      <div class="empty-detail">
+        <div class="empty-badge">e-biz INTERCAP</div>
+        <h2>Seleccioná una moto para ver su ficha técnica</h2>
+        <p>Usá el buscador o las flechas <code>↑</code> <code>↓</code> del teclado para recorrer el catálogo de 3.785 motos con sus repuestos, medidas, SKUs ERP y años en formato <code>-</code>.</p>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal: Alta / Edición de Moto y Repuestos -->
+  <div class="modal-backdrop" id="editBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="editModalTitle">Editar ficha técnica</h2>
+        <button class="btn-close" id="btnCloseEdit" aria-label="Cerrar">✕</button>
+      </div>
+      <form id="motoForm" class="modal-body">
+        <div class="form-block">
+          <h3>1. Identificación y Años Vigentes (Formato ERP)</h3>
+          <div class="grid-4">
+            <label>ID Moto (5 dígitos)<input type="text" name="id" required maxlength="10" /></label>
+            <label>Marca<input type="text" name="marca" required /></label>
+            <label>Modelo<input type="text" name="modelo" required /></label>
+            <label>Versión<input type="text" name="version" /></label>
+            <label>Cilindrada (cc)<input type="number" name="cc" min="0" max="2500" /></label>
+            <label>Tipo Motor
+              <select name="motor">
+                <option value="4T">4T</option>
+                <option value="2T">2T</option>
+                <option value="E">ELÉCTRICA</option>
+              </select>
+            </label>
+            <label>Año Desde<input type="number" name="desde" min="1970" max="2035" /></label>
+            <label>Año Hasta<input type="number" name="hasta" min="1970" max="2035" /></label>
+          </div>
+          <div class="grid-3 mt-10">
+            <label>Estado Comercial AR
+              <select name="estado">
+                <option value="vigente">Vigente 0km / En circulación</option>
+                <option value="lanzamiento">Lanzamiento / Venidera (2024–2027)</option>
+                <option value="discontinuada">Histórica / Discontinuada</option>
+              </select>
+            </label>
+            <label>Certeza (C1–C4)
+              <select name="certeza">
+                <option value="C1">C1 — Confirmado ERP / Usuario</option>
+                <option value="C2">C2 — Oficial / Catálogo AR</option>
+                <option value="C3">C3 — Distribuidoras / ML AR</option>
+                <option value="C4">C4 — A confirmar</option>
+              </select>
+            </label>
+            <label>Plantilla de plataforma
+              <select name="plataforma" id="formPlataforma"></select>
+            </label>
+          </div>
+          <div class="years-preview mt-10">
+            <span>Vista previa años ERP (<code>-</code>):</span>
+            <code id="formYearsPreview">—</code>
+          </div>
+        </div>
+
+        <div class="form-block">
+          <h3>2. Rodado, Cubiertas y Llantas</h3>
+          <div class="grid-2">
+            <label>Cubierta delantera<input type="text" name="cubierta_del" /></label>
+            <label>Cubierta trasera<input type="text" name="cubierta_tras" /></label>
+            <label>Llanta delantera<input type="text" name="llanta_del" /></label>
+            <label>Llanta trasera<input type="text" name="llanta_tras" /></label>
+            <label class="span-2">Montaje (TT / TL)<input type="text" name="montaje" /></label>
+          </div>
+        </div>
+
+        <div class="form-block">
+          <h3>3. Motor y Cilindro</h3>
+          <div class="grid-3">
+            <label class="span-2">Arquitectura<input type="text" name="arquitectura" /></label>
+            <label>Cilindrada real<input type="text" name="cilindrada_real" /></label>
+            <label>Diámetro × Carrera (mm)<input type="text" name="cilindro_diametro" /></label>
+            <label>Perno pistón<input type="text" name="perno_piston" /></label>
+            <label>Altura / Cilindro<input type="text" name="altura_cilindro" /></label>
+            <label>Refrigeración<input type="text" name="refrigeracion" /></label>
+            <label class="span-2">Alimentación<input type="text" name="alimentacion" /></label>
+          </div>
+        </div>
+
+        <div class="form-block">
+          <h3>4. Frenos, Transmisión y Embrague</h3>
+          <div class="grid-2">
+            <label>Freno delantero<input type="text" name="freno_del" /></label>
+            <label>Freno trasero<input type="text" name="freno_tras" /></label>
+            <label>Paso cadena / CVT<input type="text" name="paso" /></label>
+            <label>Relación (Riffel / Corona-Piñón-Cadena)<input type="text" name="relacion" /></label>
+            <label>Anclaje corona<input type="text" name="anclaje_corona" /></label>
+            <label>Eje piñón<input type="text" name="eje_pinon" /></label>
+            <label class="span-2">Embrague<input type="text" name="embrague" /></label>
+          </div>
+        </div>
+
+        <div class="form-block">
+          <h3>5. Luces, Ópticas, Eléctricos y Consumibles</h3>
+          <div class="grid-2">
+            <label>Faro / Óptica delantera<textarea name="faro_del" rows="2"></textarea></label>
+            <label>Faro trasero<textarea name="faro_tras" rows="2"></textarea></label>
+            <label class="span-2">Exclusiones críticas de ópticas<input type="text" name="exclusiones" /></label>
+            <label>Encendido (CDI Pietcard / ECU)<input type="text" name="encendido" /></label>
+            <label>Estator / Regulador<input type="text" name="estator" /></label>
+            <label>Batería (Yuasa / Ah)<input type="text" name="bateria" /></label>
+            <label>Bujía (NGK / Iridium)<input type="text" name="bujia" /></label>
+            <label>Filtro de aire<input type="text" name="filtro_aire" /></label>
+            <label>Filtro de aceite (Hiflofiltro)<input type="text" name="filtro_aceite" /></label>
+            <label class="span-2">Cables<input type="text" name="cables" /></label>
+          </div>
+        </div>
+
+        <div class="form-block">
+          <h3>6. Notas Técnicas / Criterio Intercap AR</h3>
+          <textarea name="notas" rows="3"></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btnCancelEdit">Cancelar</button>
+          <button type="submit" class="btn btn-indigo">Guardar ficha</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Respaldo JSON -->
+  <div class="modal-backdrop" id="backupBackdrop" hidden>
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>Respaldo y Sincronización</h2>
+        <button class="btn-close" id="btnCloseBackup">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Tus motos nuevas y ediciones se guardan automáticamente en este navegador. Podés descargar un respaldo JSON o importarlo en otra PC.</p>
+        <div class="stack mt-10">
+          <button class="btn btn-indigo" id="btnDownloadJson">⬇ Descargar respaldo (.json)</button>
+          <button class="btn btn-ghost" id="btnTriggerImportJson">⬆ Importar respaldo (.json)</button>
+          <button class="btn btn-danger-outline" id="btnResetLocal">Restaurar datos por defecto</button>
+        </div>
+        <hr class="hr" />
+        <p class="muted small"><strong>¿Actualizaste los Excel del ERP?</strong><br />Ejecutá <code>app-motos\scripts\sync_excel.ps1</code> en PowerShell para re-sincronizar modelos y SKUs reales.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Bases de datos locales autocontenidas -->
+  <script src="data/catalogo_motos.js"></script>
+  <script src="data/repuestos_erp.js"></script>
+  <script src="data/fichas_tecnicas.js"></script>
+  <script src="data/fichas_especificas.js"></script>
+  <script src="data/clasificador_motos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
