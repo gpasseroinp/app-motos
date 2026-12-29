@@ -19,7 +19,8 @@
     motor: "",
     page: 1,
     activeId: null,
-    activeTab: "resumen"
+    activeTab: "resumen",
+    skuFilter: ""
   };
 
   const el = {
@@ -416,6 +417,54 @@
       ["electricos", "Eléctricos"]
     ];
 
+    const skusMap = (CFG.MOSTRAR_SKUS_ERP && window.SKUS_POR_MOTO) ? window.SKUS_POR_MOTO : null;
+    const motoSkus = skusMap && Array.isArray(skusMap[m.id]) ? skusMap[m.id] : [];
+    if (CFG.MOSTRAR_SKUS_ERP) {
+      tabsMeta.push(["skus", `SKUs (${motoSkus.length})`]);
+    }
+
+    function renderSkusTab() {
+      if (!motoSkus.length) {
+        return `<div class="spec-row"><span class="muted">Sin SKUs vinculados en Resultados.xlsx para esta moto.</span></div>`;
+      }
+      const q = normText(state.skuFilter || "");
+      const list = q
+        ? motoSkus.filter(x => normText(`${x[0]} ${x[1]} ${x[2]} ${x[3]} ${x[4]} ${x[5]}`).includes(q))
+        : motoSkus;
+      return `
+        <div class="sku-toolbar">
+          <span class="muted small">Mostrando <strong>${list.length}</strong> de ${motoSkus.length} SKUs (clic en el código para copiar)</span>
+          <input type="text" class="sku-filter-input" id="skuFilterInput" value="${esc(state.skuFilter)}" placeholder="Filtrar SKU, rubro, marca..." />
+        </div>
+        <div class="sku-table-wrap">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Tipo</th>
+                <th>SKU</th>
+                <th>Producto / Rubro</th>
+                <th>Marca</th>
+                <th>Descripción</th>
+                <th>Años</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${list.map(x => `
+                <tr>
+                  <td class="muted">${esc(x[0])}</td>
+                  <td><code style="cursor:pointer;" data-copy="${esc(x[1])}" title="Copiar SKU">${esc(x[1])}</code></td>
+                  <td><strong>${esc(x[2] || "—")}</strong></td>
+                  <td>${esc(x[3] || "—")}</td>
+                  <td>${esc(x[4] || "—")}</td>
+                  <td class="muted" style="white-space:nowrap;">${esc(x[5] || "—")}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
     const cortes = m.anios.cortes || [];
     const equivs = (m.equivalentes || []).map(eid => allMotos.find(x => x.id === eid)).filter(Boolean);
     const hasExtra = Boolean(m.notas || cortes.length || equivs.length || m.fuente);
@@ -484,11 +533,22 @@
       </div>
 
       <section class="spec-panel">
-        ${renderRows(tabData[state.activeTab] || tabData.resumen)}
+        ${state.activeTab === "skus" && CFG.MOSTRAR_SKUS_ERP ? renderSkusTab() : renderRows(tabData[state.activeTab] || tabData.resumen)}
       </section>
 
       ${extraHtml}
     `;
+
+    const skuInp = document.getElementById("skuFilterInput");
+    if (skuInp) {
+      skuInp.addEventListener("input", () => {
+        state.skuFilter = skuInp.value;
+        const pos = skuInp.selectionStart;
+        renderDetail(id, "skus");
+        const nextInp = document.getElementById("skuFilterInput");
+        if (nextInp) { nextInp.focus(); nextInp.setSelectionRange(pos, pos); }
+      });
+    }
 
     el.detailWorkspace.querySelectorAll("[data-copy]").forEach(b => {
       b.addEventListener("click", () => copyText(b.dataset.copy, "Copiado al portapapeles"));
@@ -848,7 +908,7 @@
         return;
       }
       const row = e.target.closest(".moto-row");
-      if (row) { renderDetail(row.dataset.id, "resumen"); renderList(); }
+      if (row) { state.skuFilter = ""; renderDetail(row.dataset.id, "resumen"); renderList(); }
     });
 
     el.chkSelectVisible.addEventListener("change", () => {
