@@ -1,0 +1,11 @@
+# Carpetas y archivos crudos de patentamientos / Qlik (no subir a GitHub ni Vercel)
+Catalogacion*/
+*.xlsx
+*.xls
+*.csv
+*.docx
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+desktop.ini
