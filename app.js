@@ -9,6 +9,7 @@
   let validExcelIds = new Set();
   let selectedForExport = new Set();
   let pendingImport = null;
+  let patData = { actualizado: "", fuente: "", meses_2026: [], por_id: {}, sin_catalogar: [] };
 
   const state = {
     query: "",
@@ -30,6 +31,8 @@
     btnNuevaMoto: document.getElementById("btnNuevaMoto"),
     btnImportar: document.getElementById("btnImportar"),
     btnExportar: document.getElementById("btnExportar"),
+    btnPatentamientos: document.getElementById("btnPatentamientos"),
+    kpiSinCatalogar: document.getElementById("kpiSinCatalogar"),
     kpiSeleccion: document.getElementById("kpiSeleccion"),
     filterMarca: document.getElementById("filterMarca"),
     filterEstado: document.getElementById("filterEstado"),
@@ -68,6 +71,16 @@
     btnCancelEdit: document.getElementById("btnCancelEdit"),
     motoForm: document.getElementById("motoForm"),
     formYearsPreview: document.getElementById("formYearsPreview"),
+    // Patentamientos modal
+    patBackdrop: document.getElementById("patBackdrop"),
+    btnClosePat: document.getElementById("btnClosePat"),
+    patSourceInfo: document.getElementById("patSourceInfo"),
+    patStatsInfo: document.getElementById("patStatsInfo"),
+    inputPatCsv: document.getElementById("inputPatCsv"),
+    btnExpSinCatalogar: document.getElementById("btnExpSinCatalogar"),
+    patSearchInput: document.getElementById("patSearchInput"),
+    chkPatConCaract: document.getElementById("chkPatConCaract"),
+    patTableBody: document.getElementById("patTableBody"),
     toast: document.getElementById("toast")
   };
 
@@ -188,6 +201,42 @@
 
     allMotos = sourceList.map(normalizeMoto);
     sortMotos();
+
+    if (window.PATENTAMIENTOS_DATA && typeof window.PATENTAMIENTOS_DATA === "object") {
+      patData = {
+        actualizado: window.PATENTAMIENTOS_DATA.actualizado || "",
+        fuente: window.PATENTAMIENTOS_DATA.fuente || "",
+        meses_2026: Array.isArray(window.PATENTAMIENTOS_DATA.meses_2026) ? [...window.PATENTAMIENTOS_DATA.meses_2026] : [],
+        por_id: { ...(window.PATENTAMIENTOS_DATA.por_id || {}) },
+        sin_catalogar: Array.isArray(window.PATENTAMIENTOS_DATA.sin_catalogar) ? [...window.PATENTAMIENTOS_DATA.sin_catalogar] : []
+      };
+    }
+    updatePatKpi();
+
+    // Soporte opcional para API futura (SIOMAA / Qlik / ERP)
+    if (CFG.PATENTAMIENTOS_API_URL) {
+      fetch(CFG.PATENTAMIENTOS_API_URL)
+        .then(r => r.ok ? r.json() : null)
+        .then(data => {
+          if (data && data.por_id) {
+            patData = data;
+            updatePatKpi();
+            if (state.activeId) renderDetail(state.activeId, state.activeTab);
+          }
+        })
+        .catch(err => console.warn("No se pudo leer PATENTAMIENTOS_API_URL:", err));
+    }
+  }
+
+  function updatePatKpi() {
+    if (!el.kpiSinCatalogar) return;
+    const n = (patData.sin_catalogar || []).length;
+    el.kpiSinCatalogar.textContent = n.toLocaleString("es-AR");
+    el.kpiSinCatalogar.hidden = n === 0;
+  }
+
+  function getPatForMoto(id) {
+    return (patData && patData.por_id && patData.por_id[id]) ? patData.por_id[id] : null;
   }
 
   function sortMotos() {
@@ -242,6 +291,10 @@
       if (state.motor && m.motor !== state.motor) return false;
       if (state.estado === "auditada" && m.nivel !== "auditada") return false;
       if (state.estado === "seleccion" && !selectedForExport.has(m.id)) return false;
+      if (state.estado === "pat2026") {
+        const p = getPatForMoto(m.id);
+        if (!p || !p.y2026) return false;
+      }
       if ((state.estado === "vigente" || state.estado === "lanzamiento" || state.estado === "discontinuada") && m.estado !== state.estado) return false;
       if (anio && (!m.anios.desde || !m.anios.hasta || anio < m.anios.desde || anio > m.anios.hasta)) return false;
       if (tokens.length) {
@@ -258,6 +311,14 @@
       }
       return true;
     });
+
+    if (state.estado === "pat2026") {
+      filteredMotos.sort((a, b) => {
+        const pa = getPatForMoto(a.id)?.y2026 || 0;
+        const pb = getPatForMoto(b.id)?.y2026 || 0;
+        return pb - pa;
+      });
+    }
 
     state.page = 1;
     // Si la moto abierta ya no está en los resultados filtrados, abrir automáticamente la primera coincidencia
@@ -311,6 +372,10 @@
       const isAct = m.id === state.activeId;
       const isSel = selectedForExport.has(m.id);
       const yrs = (m.anios.desde && m.anios.hasta) ? `${m.anios.desde}–${m.anios.hasta}` : "";
+      const pat = getPatForMoto(m.id);
+      const patChip = (state.estado === "pat2026" && pat && pat.y2026)
+        ? ` · <strong>${pat.y2026.toLocaleString("es-AR")}</strong> pat.`
+        : "";
       return `
         <div class="moto-row ${isAct ? "active" : ""}" data-id="${esc(m.id)}">
           <input type="checkbox" class="moto-row-chk" data-chk-id="${esc(m.id)}" ${isSel ? "checked" : ""} />
@@ -318,7 +383,7 @@
             <div class="moto-row-name">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</div>
             <div class="moto-row-sub">
               <span class="id-tag">${esc(m.id)}</span>
-              <span>${esc(yrs)}</span>
+              <span>${esc(yrs)}${patChip}</span>
             </div>
           </div>
         </div>
@@ -356,6 +421,10 @@
           : "";
 
     const refTag = m.nivel === "referencia" ? `<span class="tag t-ref">Referencia</span>` : "";
+    const pat = getPatForMoto(m.id);
+    const patTag = pat
+      ? `<span class="tag t-pat" title="DNRPA/ACARA · Histórico: ${(pat.hist || 0).toLocaleString("es-AR")} | 2026: ${(pat.y2026 || 0).toLocaleString("es-AR")} | Años DNRPA: ${pat.desde || "?"}–${pat.hasta || "?"}">📊 ${pat.y2026 ? `${pat.y2026.toLocaleString("es-AR")} en 2026` : `${(pat.hist || 0).toLocaleString("es-AR")} hist.`}</span>`
+      : "";
 
     const tabData = {
       resumen: [
@@ -467,12 +536,13 @@
 
     const cortes = m.anios.cortes || [];
     const equivs = (m.equivalentes || []).map(eid => allMotos.find(x => x.id === eid)).filter(Boolean);
-    const hasExtra = Boolean(m.notas || cortes.length || equivs.length || m.fuente);
+    const hasExtra = Boolean(m.notas || cortes.length || equivs.length || m.fuente || pat);
 
     const extraHtml = hasExtra
       ? `<details class="extra-details">
           <summary>Ver detalle${cortes.length ? ` (${cortes.length} cortes por pieza)` : ""}</summary>
           <div class="extra-details-body">
+            ${pat ? `<div><strong>Patentamientos DNRPA/ACARA:</strong> ${(pat.hist || 0).toLocaleString("es-AR")} históricas · <strong>${(pat.y2026 || 0).toLocaleString("es-AR")}</strong> en 2026${pat.desde && pat.hasta ? ` (registrada ${pat.desde}–${pat.hasta})` : ""}${pat.acara && pat.acara.length ? `<br><span class="muted small">Denominación ACARA: ${esc(pat.acara.join(" / "))}</span>` : ""}</div>` : ""}
             ${m.notas ? `<div><strong>Notas:</strong> ${esc(m.notas)}</div>` : ""}
             ${cortes.length ? `
               <div>
@@ -512,6 +582,7 @@
               <span class="tag t-indigo" style="cursor:pointer;" data-copy="${esc(m.id)}" title="Copiar ID">ID ${esc(m.id)}</span>
               ${estTag}
               ${refTag}
+              ${patTag}
               <span class="muted small">${esc(m.segmento)} · ${esc(m.motor)}</span>
             </div>
             <h1 class="ficha-title">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</h1>
@@ -802,6 +873,196 @@
     pendingImport = null;
   }
 
+  // ==================== PATENTAMIENTOS DNRPA / ACARA ====================
+  function renderPatModal() {
+    if (!el.patTableBody) return;
+    const list = patData.sin_catalogar || [];
+    const vinc = Object.keys(patData.por_id || {}).length;
+    el.patSourceInfo.textContent = patData.fuente
+      ? `${patData.fuente} (act. ${patData.actualizado || "—"})`
+      : "Sin datos precargados. Podés subir un CSV mensual de DNRPA.";
+    el.patStatsInfo.innerHTML = `<strong>${list.length.toLocaleString("es-AR")}</strong> modelos patentados en 2026 sin catalogar · <strong>${vinc.toLocaleString("es-AR")}</strong> motos vinculadas`;
+
+    const q = normText(el.patSearchInput.value || "");
+    const onlyCaract = el.chkPatConCaract.checked;
+    const filtered = list.filter(it => {
+      if (onlyCaract && !it.caract) return false;
+      if (q && !normText(`${it.descripc} ${it.marca} ${it.modelo} ${it.cc}`).includes(q)) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      el.patTableBody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:18px;">Sin modelos para mostrar con ese filtro.</td></tr>`;
+      return;
+    }
+
+    const slice = filtered.slice(0, 200);
+    el.patTableBody.innerHTML = slice.map((it, idx) => {
+      const yrs = it.desde && it.hasta ? `${it.desde}–${it.hasta}` : "2026";
+      const hasC = it.caract ? ` <span class="tag t-pat" title="Incluye medidas de Caract patent">Ficha</span>` : "";
+      return `
+        <tr>
+          <td><strong>${esc(it.descripc)}</strong>${hasC}</td>
+          <td class="muted">${it.cc ? `${it.cc} cc` : "—"}</td>
+          <td><strong>${(it.y2026 || 0).toLocaleString("es-AR")}</strong></td>
+          <td class="muted">${(it.hist || 0).toLocaleString("es-AR")}</td>
+          <td class="muted" style="white-space:nowrap;">${esc(yrs)}</td>
+          <td><button type="button" class="btn btn-lime btn-sm" data-alta-pat="${idx}">＋ Alta</button></td>
+        </tr>
+      `;
+    }).join("") + (filtered.length > 200 ? `<tr><td colspan="6" class="muted small" style="text-align:center;padding:10px;">Mostrando los primeros 200 de ${filtered.length.toLocaleString("es-AR")} resultados. Usá el buscador para filtrar.</td></tr>` : "");
+
+    el.patTableBody.querySelectorAll("[data-alta-pat]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const it = slice[parseInt(btn.dataset.altaPat, 10)];
+        if (!it) return;
+        el.patBackdrop.hidden = true;
+        openEditModalFromPat(it);
+      });
+    });
+  }
+
+  function openEditModalFromPat(it) {
+    openEditModal(null);
+    const f = el.motoForm;
+    f.marca.value = it.marca || "";
+    f.modelo.value = it.modelo || "";
+    f.version.value = "-";
+    f.cc.value = it.cc || "";
+    f.desde.value = it.desde || 2026;
+    f.hasta.value = Math.max(it.hasta || 2026, 2026);
+    f.estado.value = "lanzamiento";
+    f.certeza.value = "C2";
+    const c = it.caract || {};
+    if (c.segmento) f.segmento.value = c.segmento;
+    if (c.cubierta_del) f.cubierta_del.value = c.cubierta_del;
+    if (c.cubierta_tras) f.cubierta_tras.value = c.cubierta_tras;
+    if (c.montaje) f.montaje.value = c.montaje;
+    if (c.paso) f.paso.value = c.paso + (c.largo ? ` (${c.largo}L)` : "");
+    if (c.alimentacion) f.alimentacion.value = c.alimentacion;
+    if (c.refrigeracion) f.refrigeracion.value = c.refrigeracion;
+    if (c.freno_del) f.freno_del.value = c.freno_del;
+    if (c.freno_tras) f.freno_tras.value = c.freno_tras;
+    f.notas.value = `Alta desde DNRPA/ACARA (${it.descripc}) · ${it.y2026} patentadas en 2026.`;
+    updateFormYearsPreview();
+  }
+
+  function exportSinCatalogarXlsx() {
+    const list = patData.sin_catalogar || [];
+    if (!list.length) return showToast("No hay modelos sin catalogar para exportar");
+    const aoa = [[
+      "Modelo DNRPA / ACARA", "Marca", "Modelo", "CC", "Patentadas 2026", "Histórico",
+      "Año Desde", "Año Hasta", "Cubierta Del.", "Cubierta Tras.", "Montaje", "Paso Cadena", "Freno Del.", "Freno Tras."
+    ]];
+    for (const it of list) {
+      const c = it.caract || {};
+      aoa.push([
+        it.descripc, it.marca, it.modelo, it.cc ? String(it.cc) : "",
+        String(it.y2026 || 0), String(it.hist || 0),
+        String(it.desde || 2026), String(it.hasta || 2026),
+        c.cubierta_del || "", c.cubierta_tras || "", c.montaje || "",
+        c.paso ? `${c.paso}${c.largo ? ` (${c.largo}L)` : ""}` : "",
+        c.freno_del || "", c.freno_tras || ""
+      ]);
+    }
+    writeTextWorkbook(aoa, "SinCatalogar", `intercap_patentamientos_sin_catalogar_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    showToast(`Exportados ${list.length} modelos sin catalogar (.xlsx)`);
+  }
+
+  function handlePatCsvUpload(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const text = ev.target.result;
+        const lines = text.split(/\r?\n/);
+        if (lines.length < 2) return showToast("CSV vacío");
+        const sep = lines[0].includes(";") ? ";" : ",";
+        const headers = lines[0].split(sep).map(h => h.replace(/^"|"$/g, "").trim().toLowerCase());
+        const iMarca = headers.indexOf("mca_autom");
+        const iMod = headers.indexOf("x_modelo");
+        const iCc = headers.indexOf("n_cilindrada");
+        const iFecha = headers.indexOf("f_inscripcion_inicial");
+        if (iMarca < 0 || iMod < 0) return showToast("El CSV debe tener columnas mca_autom y x_modelo (formato DNRPA)");
+
+        // Mapa rápido de motos existentes en catálogo
+        const compactMap = new Map();
+        for (const m of allMotos) {
+          const v = m.version === "-" ? "" : m.version;
+          const cc = m.cc ? String(m.cc) : "";
+          [
+            `${m.marca} ${m.modelo}`,
+            `${m.marca} ${m.modelo} ${v}`,
+            `${m.marca} ${m.modelo} ${cc}`,
+            `${m.marca} ${m.modelo} ${cc} ${v}`,
+            `${m.marca} ${m.modelo} ${v} ${cc}`
+          ].forEach(k => {
+            const ck = normText(k).replace(/[^a-z0-9]/g, "");
+            if (ck && !compactMap.has(ck)) compactMap.set(ck, m.id);
+          });
+        }
+
+        const agg = new Map();
+        let rowsCount = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const ln = lines[i];
+          if (!ln) continue;
+          const cols = ln.split(sep);
+          const mk = (cols[iMarca] || "").replace(/^"|"$/g, "").trim().toUpperCase();
+          const md = (cols[iMod] || "").replace(/^"|"$/g, "").trim().toUpperCase();
+          if (!mk) continue;
+          rowsCount++;
+          const desc = `${mk} ${md}`.replace(/\s+/g, " ").trim();
+          let a = agg.get(desc);
+          if (!a) { a = { descripc: desc, marca: mk, modelo: md, cc: 0, count: 0, yr: 2026 }; agg.set(desc, a); }
+          a.count++;
+          if (!a.cc && iCc >= 0 && cols[iCc]) {
+            const ccVal = parseInt(cols[iCc].replace(/^"|"$/g, ""), 10);
+            if (ccVal > 0 && ccVal < 3000) a.cc = ccVal;
+          }
+          if (iFecha >= 0 && cols[iFecha]) {
+            const ym = cols[iFecha].match(/(20\d{2})/);
+            if (ym) a.yr = parseInt(ym[1], 10);
+          }
+        }
+
+        const sinMap = new Map((patData.sin_catalogar || []).map(x => [x.descripc, x]));
+        let nuevasDetectadas = 0;
+        for (const a of agg.values()) {
+          const ck = normText(a.descripc).replace(/[^a-z0-9]/g, "");
+          const matchedId = compactMap.get(ck);
+          if (matchedId) {
+            if (!patData.por_id[matchedId]) patData.por_id[matchedId] = { hist: 0, y2026: 0, desde: a.yr, hasta: a.yr, acara: [a.descripc] };
+            patData.por_id[matchedId].hist += a.count;
+            if (a.yr === 2026) patData.por_id[matchedId].y2026 += a.count;
+            if (a.yr > patData.por_id[matchedId].hasta) patData.por_id[matchedId].hasta = a.yr;
+          } else {
+            let ex = sinMap.get(a.descripc);
+            if (ex) {
+              ex.y2026 += a.count;
+              ex.hist += a.count;
+              if (!ex.cc && a.cc) ex.cc = a.cc;
+            } else {
+              ex = { descripc: a.descripc, marca: a.marca, modelo: a.modelo, cc: a.cc, y2026: a.count, hist: a.count, desde: a.yr, hasta: a.yr };
+              sinMap.set(a.descripc, ex);
+              nuevasDetectadas++;
+            }
+          }
+        }
+
+        patData.sin_catalogar = [...sinMap.values()].sort((x, y) => (y.y2026 || 0) - (x.y2026 || 0));
+        patData.fuente = `${patData.fuente ? patData.fuente + " + " : ""}${file.name}`;
+        updatePatKpi();
+        renderPatModal();
+        if (state.activeId) renderDetail(state.activeId, state.activeTab);
+        showToast(`CSV procesado: ${rowsCount.toLocaleString("es-AR")} patentamientos · ${nuevasDetectadas} modelos nuevos`);
+      } catch (err) {
+        showToast("Error leyendo CSV: " + err.message);
+      }
+    };
+    reader.readAsText(file, "ISO-8859-1");
+  }
+
   // ==================== MODAL EDICIÓN / ALTA ====================
   function updateFormYearsPreview() {
     el.formYearsPreview.textContent = formatYearsERP(el.motoForm.desde.value, el.motoForm.hasta.value) || "—";
@@ -923,6 +1184,23 @@
 
     el.btnClearSelection.addEventListener("click", () => { selectedForExport.clear(); updateSelectionUI(); renderList(); });
 
+    // Patentamientos modal
+    if (el.btnPatentamientos) {
+      el.btnPatentamientos.addEventListener("click", () => {
+        el.patSearchInput.value = "";
+        renderPatModal();
+        el.patBackdrop.hidden = false;
+      });
+      el.btnClosePat.addEventListener("click", () => { el.patBackdrop.hidden = true; });
+      el.patSearchInput.addEventListener("input", renderPatModal);
+      el.chkPatConCaract.addEventListener("change", renderPatModal);
+      el.btnExpSinCatalogar.addEventListener("click", exportSinCatalogarXlsx);
+      el.inputPatCsv.addEventListener("change", (e) => {
+        handlePatCsvUpload(e.target.files[0]);
+        e.target.value = "";
+      });
+    }
+
     // Export modal
     el.btnExportar.addEventListener("click", () => {
       const n = getExportTarget().length;
@@ -1028,7 +1306,8 @@
         el.exportBackdrop.hidden = true;
         el.importBackdrop.hidden = true;
         el.editBackdrop.hidden = true;
-      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && el.editBackdrop.hidden) {
+        if (el.patBackdrop) el.patBackdrop.hidden = true;
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && el.editBackdrop.hidden && (!el.patBackdrop || el.patBackdrop.hidden)) {
         if (!filteredMotos.length) return;
         const idx = filteredMotos.findIndex(m => m.id === state.activeId);
         const nextIdx = e.key === "ArrowDown" ? Math.min(filteredMotos.length - 1, idx + 1) : Math.max(0, idx - 1);

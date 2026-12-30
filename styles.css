@@ -171,6 +171,10 @@ code {
   border-radius: 999px;
   font-size: 11px;
 }
+.btn-count-indigo {
+  background: var(--indigo-soft);
+  color: var(--indigo);
+}
 
 /* Workbench */
 .workbench {
@@ -402,6 +406,29 @@ code {
 .t-purple { background: var(--purple-soft); color: var(--purple); }
 .t-muted { background: #F1F5F9; color: var(--text-muted); }
 .t-ref { background: #F1F5F9; color: var(--text-muted); border: 1px solid var(--border-strong); font-weight: 600; }
+.t-pat { background: var(--lime-soft); color: #4D6607; border: 1px solid #CFE388; font-weight: 700; }
+
+/* Modal Patentamientos */
+.pat-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.pat-meta { display: flex; flex-direction: column; gap: 3px; }
+.pat-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pat-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 
 /* Años ERP */
 .years-bar {

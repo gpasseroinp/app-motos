@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2.4" />
+  <link rel="stylesheet" href="styles.css?v=2.5" />
 </head>
 <body>
   <!-- Header único limpio con colores y logo Intercap -->
@@ -41,6 +41,7 @@
     </div>
 
     <div class="header-actions">
+      <button class="btn btn-ghost" id="btnPatentamientos" title="Patentamientos DNRPA/ACARA y motos nuevas sin catalogar">📊 Patentamientos <span class="btn-count btn-count-indigo" id="kpiSinCatalogar" hidden>0</span></button>
       <button class="btn btn-lime" id="btnNuevaMoto">＋ Nueva moto</button>
       <button class="btn btn-ghost" id="btnImportar">⬆ Importar</button>
       <button class="btn btn-indigo" id="btnExportar">⬇ Exportar <span class="btn-count" id="kpiSeleccion" hidden>0</span></button>
@@ -57,6 +58,7 @@
           <select id="filterMarca" aria-label="Marca"><option value="">Todas las marcas</option></select>
           <select id="filterEstado" aria-label="Estado">
             <option value="">Todos los estados</option>
+            <option value="pat2026">Patentadas 2026 (más vendidas)</option>
             <option value="vigente">Vigentes 0km</option>
             <option value="lanzamiento">Lanzamiento 2024–2027</option>
             <option value="discontinuada">Discontinuadas</option>
@@ -271,13 +273,60 @@
     </div>
   </div>
 
+  <!-- Modal Patentamientos DNRPA / ACARA -->
+  <div class="modal-backdrop" id="patBackdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>📊 Patentamientos DNRPA / ACARA — Pendientes de catalogar</h2>
+        <button class="btn-close" id="btnClosePat" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pat-topbar">
+          <div class="pat-meta">
+            <div id="patSourceInfo" class="small muted">Cargando datos de patentamientos...</div>
+            <div id="patStatsInfo" class="small"></div>
+          </div>
+          <div class="pat-actions">
+            <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+              ⬆ Cargar CSV mensual DNRPA
+              <input type="file" id="inputPatCsv" accept=".csv" hidden />
+            </label>
+            <button type="button" class="btn btn-indigo btn-sm" id="btnExpSinCatalogar">⬇ Exportar .xlsx</button>
+          </div>
+        </div>
+        <div class="pat-toolbar">
+          <input type="text" id="patSearchInput" class="sku-filter-input" style="flex:1;max-width:360px;" placeholder="Buscar marca, modelo o cilindrada (ej. HONDA, 110, SIAM)..." />
+          <label class="sel-chk-lbl small muted">
+            <input type="checkbox" id="chkPatConCaract" /> Solo con datos técnicos (Caract patent)
+          </label>
+        </div>
+        <div class="sku-table-wrap" style="max-height:52vh;overflow-y:auto;">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Modelo DNRPA / ACARA</th>
+                <th>CC</th>
+                <th>Pat. 2026</th>
+                <th>Histórico</th>
+                <th>Años DNRPA</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="patTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
   <!-- Scripts locales autocontenidos -->
-  <script src="config.js?v=2.4"></script>
-  <script src="vendor/xlsx.full.min.js?v=2.4"></script>
-  <script src="data/motos.bundle.js?v=2.4"></script>
-  <script src="data/skus_por_moto.bundle.js?v=2.4"></script>
-  <script src="app.js?v=2.4"></script>
+  <script src="config.js?v=2.5"></script>
+  <script src="vendor/xlsx.full.min.js?v=2.5"></script>
+  <script src="data/motos.bundle.js?v=2.5"></script>
+  <script src="data/skus_por_moto.bundle.js?v=2.5"></script>
+  <script src="data/patentamientos.bundle.js?v=2.5"></script>
+  <script src="app.js?v=2.5"></script>
 </body>
 </html>
