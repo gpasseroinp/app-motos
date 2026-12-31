@@ -239,6 +239,10 @@
     return (patData && patData.por_id && patData.por_id[id]) ? patData.por_id[id] : null;
   }
 
+  function getSkuCount(id) {
+    return (window.SKUS_POR_MOTO && Array.isArray(window.SKUS_POR_MOTO[id])) ? window.SKUS_POR_MOTO[id].length : 0;
+  }
+
   function sortMotos() {
     allMotos.sort((a, b) => {
       if (a.nivel !== b.nivel) return a.nivel === "auditada" ? -1 : 1;
@@ -290,6 +294,8 @@
       if (state.segmento && m.segmento !== state.segmento) return false;
       if (state.motor && m.motor !== state.motor) return false;
       if (state.estado === "auditada" && m.nivel !== "auditada") return false;
+      if (state.estado === "sin_sku" && getSkuCount(m.id) > 0) return false;
+      if (state.estado === "con_sku" && getSkuCount(m.id) === 0) return false;
       if (state.estado === "seleccion" && !selectedForExport.has(m.id)) return false;
       if (state.estado === "pat2026") {
         const p = getPatForMoto(m.id);
