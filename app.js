@@ -1,7 +1,7 @@
 // e-biz INTERCAP · Fichas Técnicas de Motos AR (v2 — JSON unificado + Importar/Exportar Excel)
 (function () {
   const CFG = window.APP_CONFIG || { MOSTRAR_SKUS_ERP: false, ANIO_MIN: 1970, ANIO_MAX: 2027 };
-  const STORAGE_KEY = "intercap_motos_json_v2_8";
+  const STORAGE_KEY = "intercap_motos_json_v2_9";
   const PAGE_SIZE = 60;
 
   let allMotos = [];
@@ -71,6 +71,13 @@
     btnCancelEdit: document.getElementById("btnCancelEdit"),
     motoForm: document.getElementById("motoForm"),
     formYearsPreview: document.getElementById("formYearsPreview"),
+    btnAddEvoRow: document.getElementById("btnAddEvoRow"),
+    evoEditorList: document.getElementById("evoEditorList"),
+    // Lightbox
+    imgLightbox: document.getElementById("imgLightbox"),
+    btnCloseLightbox: document.getElementById("btnCloseLightbox"),
+    lightboxImg: document.getElementById("lightboxImg"),
+    lightboxCaption: document.getElementById("lightboxCaption"),
     // Patentamientos modal
     patBackdrop: document.getElementById("patBackdrop"),
     btnClosePat: document.getElementById("btnClosePat"),
@@ -162,6 +169,7 @@
         electricos: specs.electricos || {},
         filtros: specs.filtros || {}
       },
+      evolucion: Array.isArray(m.evolucion) ? m.evolucion : [],
       notas: String(m.notas || "").trim()
     };
     out._aniosERP = formatYearsERP(desde, hasta);
@@ -489,8 +497,41 @@
       ["frenos", "Frenos"],
       ["transmision", "Transmisión"],
       ["opticas", "Ópticas"],
-      ["electricos", "Eléctricos"]
+      ["electricos", "Eléctricos"],
+      ["evolucion", `Evolución${m.evolucion.length ? ` (${m.evolucion.length})` : ""}`]
     ];
+
+    function renderEvolucionTab() {
+      const list = m.evolucion || [];
+      if (!list.length) {
+        return `
+          <div class="spec-row" style="grid-template-columns:1fr;text-align:center;padding:22px 12px;">
+            <div class="muted" style="margin-bottom:8px;">Todavía no hay fotos ni cambios por año cargados para esta moto.</div>
+            <div><button type="button" class="btn btn-ghost btn-sm" id="btnAddEvoFromTab">＋ Cargar foto y cambios por año</button></div>
+          </div>
+        `;
+      }
+      return `
+        <div class="evo-list">
+          ${list.map((ev, idx) => `
+            <div class="evo-card">
+              <div class="evo-thumb-box">
+                ${ev.foto
+                  ? `<img src="${esc(ev.foto)}" alt="${esc(ev.titulo || m.modelo)}" data-zoom-evo="${idx}" loading="lazy" />`
+                  : `<span>Sin foto cargada<br><small>Tocá Editar para subir</small></span>`}
+              </div>
+              <div class="evo-body">
+                <div class="evo-head">
+                  <span class="tag t-indigo">${esc(ev.anios || "—")}</span>
+                  <span class="evo-title">${esc(ev.titulo || "Generación")}</span>
+                </div>
+                <div class="evo-changes">${esc(ev.cambios || "Sin detalle de cambios.")}</div>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
 
     const skusMap = (CFG.MOSTRAR_SKUS_ERP && window.SKUS_POR_MOTO) ? window.SKUS_POR_MOTO : null;
     const motoSkus = skusMap && Array.isArray(skusMap[m.id]) ? skusMap[m.id] : [];
@@ -593,7 +634,15 @@
             </div>
             <h1 class="ficha-title">${esc(m.marca)} ${esc(m.modelo)}${esc(ver)}${esc(ccStr)}</h1>
           </div>
-          <button class="btn btn-ghost btn-sm" id="btnEditCurrent">✏️ Editar</button>
+          <div class="ficha-header-right">
+            ${(() => {
+              const firstPhoto = (m.evolucion || []).find(ev => ev.foto);
+              return firstPhoto
+                ? `<img class="ficha-header-thumb" src="${esc(firstPhoto.foto)}" alt="${esc(m.modelo)}" title="Ver foto en grande" id="headerThumbZoom" />`
+                : "";
+            })()}
+            <button class="btn btn-ghost btn-sm" id="btnEditCurrent">✏️ Editar</button>
+          </div>
         </div>
 
         <div class="years-bar">
@@ -610,7 +659,11 @@
       </div>
 
       <section class="spec-panel">
-        ${state.activeTab === "skus" && CFG.MOSTRAR_SKUS_ERP ? renderSkusTab() : renderRows(tabData[state.activeTab] || tabData.resumen)}
+        ${state.activeTab === "skus" && CFG.MOSTRAR_SKUS_ERP
+          ? renderSkusTab()
+          : state.activeTab === "evolucion"
+            ? renderEvolucionTab()
+            : renderRows(tabData[state.activeTab] || tabData.resumen)}
       </section>
 
       ${extraHtml}
@@ -638,6 +691,21 @@
     });
     const btnEdit = document.getElementById("btnEditCurrent");
     if (btnEdit) btnEdit.addEventListener("click", () => openEditModal(m));
+    const btnAddEvoFromTab = document.getElementById("btnAddEvoFromTab");
+    if (btnAddEvoFromTab) btnAddEvoFromTab.addEventListener("click", () => openEditModal(m));
+    const headerThumb = document.getElementById("headerThumbZoom");
+    if (headerThumb) {
+      headerThumb.addEventListener("click", () => {
+        const firstPhoto = (m.evolucion || []).find(ev => ev.foto);
+        if (firstPhoto) openLightbox(firstPhoto.foto, `${m.marca} ${m.modelo} · ${firstPhoto.anios} — ${firstPhoto.titulo}`);
+      });
+    }
+    el.detailWorkspace.querySelectorAll("[data-zoom-evo]").forEach(img => {
+      img.addEventListener("click", () => {
+        const ev = (m.evolucion || [])[parseInt(img.dataset.zoomEvo, 10)];
+        if (ev && ev.foto) openLightbox(ev.foto, `${m.marca} ${m.modelo} · ${ev.anios} — ${ev.titulo}`);
+      });
+    });
   }
 
   // ==================== EXPORTAR EXCEL (SheetJS) Y JSON ====================
@@ -1074,9 +1142,74 @@
     el.formYearsPreview.textContent = formatYearsERP(el.motoForm.desde.value, el.motoForm.hasta.value) || "—";
   }
 
+  function openLightbox(src, caption) {
+    if (!el.imgLightbox) return;
+    el.lightboxImg.src = src;
+    el.lightboxCaption.textContent = caption || "";
+    el.imgLightbox.hidden = false;
+  }
+
+  function addEvoEditorRow(ev) {
+    if (!el.evoEditorList) return;
+    const item = ev || { anios: "", titulo: "", cambios: "", foto: "" };
+    const div = document.createElement("div");
+    div.className = "evo-editor-row";
+    div.innerHTML = `
+      <div class="evo-editor-top">
+        <label>Años (ej. 2018–2023)<input type="text" class="evo-in-anios" value="${esc(item.anios)}" placeholder="2024–2026" /></label>
+        <label>Generación / Título<input type="text" class="evo-in-titulo" value="${esc(item.titulo)}" placeholder="ej. Restyling Full LED" /></label>
+        <button type="button" class="btn btn-danger-outline btn-sm evo-btn-del" title="Quitar">✕</button>
+      </div>
+      <label>Cambios en repuestos / estética<input type="text" class="evo-in-cambios" value="${esc(item.cambios)}" placeholder="ej. Cambia óptica delantera a LED, tablero digital y ficha eléctrica" /></label>
+      <div class="evo-photo-row">
+        <label>URL de foto (o subir imagen)<input type="text" class="evo-in-foto" value="${esc(item.foto)}" placeholder="https://... o img/motos/..." /></label>
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer;flex-direction:row;">
+          📷 Subir foto
+          <input type="file" class="evo-in-file" accept="image/*" hidden />
+        </label>
+      </div>
+    `;
+    div.querySelector(".evo-btn-del").addEventListener("click", () => div.remove());
+    div.querySelector(".evo-in-file").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evLoad) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 720;
+          const scale = Math.min(1, maxW / img.width);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          div.querySelector(".evo-in-foto").value = canvas.toDataURL("image/jpeg", 0.78);
+          showToast("Imagen optimizada y lista para guardar");
+        };
+        img.src = evLoad.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    el.evoEditorList.appendChild(div);
+  }
+
+  function readEvoEditorRows() {
+    if (!el.evoEditorList) return [];
+    const rows = [];
+    el.evoEditorList.querySelectorAll(".evo-editor-row").forEach(div => {
+      const anios = div.querySelector(".evo-in-anios").value.trim();
+      const titulo = div.querySelector(".evo-in-titulo").value.trim();
+      const cambios = div.querySelector(".evo-in-cambios").value.trim();
+      const foto = div.querySelector(".evo-in-foto").value.trim();
+      if (anios || titulo || cambios || foto) rows.push({ anios, titulo, cambios, foto });
+    });
+    return rows;
+  }
+
   function openEditModal(moto) {
     const f = el.motoForm;
     f.reset();
+    if (el.evoEditorList) el.evoEditorList.innerHTML = "";
     const isNew = !moto;
     el.editModalTitle.textContent = isNew ? "Agregar nueva moto" : `Editar · ${moto.id} (${moto.marca} ${moto.modelo})`;
     f.dataset.mode = isNew ? "new" : "edit";
@@ -1127,6 +1260,7 @@
       f.bujia.value = s.electricos.bujia || "";
       f.filtro_aceite.value = s.filtros.filtro_aceite || "";
       f.notas.value = moto.notas || "";
+      (moto.evolucion || []).forEach(ev => addEvoEditorRow(ev));
     }
     updateFormYearsPreview();
     el.editBackdrop.hidden = false;
@@ -1247,6 +1381,9 @@
     el.btnNuevaMoto.addEventListener("click", () => openEditModal(null));
     el.btnCloseEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
     el.btnCancelEdit.addEventListener("click", () => { el.editBackdrop.hidden = true; });
+    if (el.btnAddEvoRow) el.btnAddEvoRow.addEventListener("click", () => addEvoEditorRow());
+    if (el.btnCloseLightbox) el.btnCloseLightbox.addEventListener("click", () => { el.imgLightbox.hidden = true; });
+    if (el.imgLightbox) el.imgLightbox.addEventListener("click", (e) => { if (e.target === el.imgLightbox) el.imgLightbox.hidden = true; });
     el.motoForm.desde.addEventListener("input", updateFormYearsPreview);
     el.motoForm.hasta.addEventListener("input", updateFormYearsPreview);
 
@@ -1284,6 +1421,7 @@
           electricos: { encendido: f.encendido.value.trim(), estator: prev?.specs?.electricos?.estator || "", bateria: f.bateria.value.trim(), bujia: f.bujia.value.trim() },
           filtros: { filtro_aire: prev?.specs?.filtros?.filtro_aire || "", filtro_aceite: f.filtro_aceite.value.trim(), cables: prev?.specs?.filtros?.cables || "" }
         },
+        evolucion: readEvoEditorRows(),
         notas: f.notas.value.trim()
       });
 
@@ -1313,6 +1451,7 @@
         el.importBackdrop.hidden = true;
         el.editBackdrop.hidden = true;
         if (el.patBackdrop) el.patBackdrop.hidden = true;
+        if (el.imgLightbox) el.imgLightbox.hidden = true;
       } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && el.editBackdrop.hidden && (!el.patBackdrop || el.patBackdrop.hidden)) {
         if (!filteredMotos.length) return;
         const idx = filteredMotos.findIndex(m => m.id === state.activeId);
