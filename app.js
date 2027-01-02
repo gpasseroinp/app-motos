@@ -1,7 +1,7 @@
 // e-biz INTERCAP · Fichas Técnicas de Motos AR (v2 — JSON unificado + Importar/Exportar Excel)
 (function () {
   const CFG = window.APP_CONFIG || { MOSTRAR_SKUS_ERP: false, ANIO_MIN: 1970, ANIO_MAX: 2027 };
-  const STORAGE_KEY = "intercap_motos_json_v2_10";
+  const STORAGE_KEY = "intercap_motos_json_v2_11";
   const PAGE_SIZE = 60;
 
   let allMotos = [];
@@ -503,11 +503,16 @@
 
     function renderEvolucionTab() {
       const list = m.evolucion || [];
+      const qGoogle = encodeURIComponent(`${m.marca} ${m.modelo}${ver}${m.cc ? " " + m.cc : ""} moto argentina`);
+      const googleUrl = `https://www.google.com/search?tbm=isch&q=${qGoogle}`;
       if (!list.length) {
         return `
           <div class="spec-row" style="grid-template-columns:1fr;text-align:center;padding:22px 12px;">
-            <div class="muted" style="margin-bottom:8px;">Todavía no hay fotos ni cambios por año cargados para esta moto.</div>
-            <div><button type="button" class="btn btn-ghost btn-sm" id="btnAddEvoFromTab">＋ Cargar foto y cambios por año</button></div>
+            <div class="muted" style="margin-bottom:10px;">Todavía no hay foto cargada para esta moto.</div>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <a class="btn btn-indigo btn-sm" href="${googleUrl}" target="_blank" rel="noopener" style="text-decoration:none;">🔍 Ver fotos en Google Imágenes</a>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnAddEvoFromTab">＋ Cargar foto y cambios por año</button>
+            </div>
           </div>
         `;
       }
@@ -518,7 +523,7 @@
               <div class="evo-thumb-box">
                 ${ev.foto
                   ? `<img src="${esc(ev.foto)}" alt="${esc(ev.titulo || m.modelo)}" data-zoom-evo="${idx}" loading="lazy" />`
-                  : `<span>Sin foto cargada<br><small>Tocá Editar para subir</small></span>`}
+                  : `<a href="https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${m.marca} ${m.modelo} ${ev.anios || ""} moto`)}" target="_blank" rel="noopener" style="color:var(--indigo);font-weight:600;text-decoration:none;">🔍 Buscar foto<br>${esc(ev.anios || "")}</a>`}
               </div>
               <div class="evo-body">
                 <div class="evo-head">
@@ -529,6 +534,9 @@
               </div>
             </div>
           `).join("")}
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+            <a class="btn btn-ghost btn-sm" href="${googleUrl}" target="_blank" rel="noopener" style="text-decoration:none;">🔍 Más fotos por año en Google</a>
+          </div>
         </div>
       `;
     }
