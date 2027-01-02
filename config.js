@@ -6,5 +6,5 @@ window.APP_CONFIG = {
   PATENTAMIENTOS_API_URL: "",
   ANIO_MIN: 1970,
   ANIO_MAX: 2027,
-  VERSION: "2.9.0"
+  VERSION: "2.10.0"
 };

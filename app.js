@@ -1,7 +1,7 @@
 // e-biz INTERCAP · Fichas Técnicas de Motos AR (v2 — JSON unificado + Importar/Exportar Excel)
 (function () {
   const CFG = window.APP_CONFIG || { MOSTRAR_SKUS_ERP: false, ANIO_MIN: 1970, ANIO_MAX: 2027 };
-  const STORAGE_KEY = "intercap_motos_json_v2_9";
+  const STORAGE_KEY = "intercap_motos_json_v2_10";
   const PAGE_SIZE = 60;
 
   let allMotos = [];
